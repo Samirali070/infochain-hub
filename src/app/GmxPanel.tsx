@@ -1,4 +1,5 @@
 "use client";
+import CloseButton from "./CloseButton";
 import { useEffect, useState } from "react";
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 
@@ -83,6 +84,7 @@ export default function GmxPanel({ address }: { address: string }) {
               <span className="text-zinc-500">LIQUIDATION PRICE</span>
               <span className="font-bold text-amber-300">{usd(p.liquidationPrice)}</span>
             </div>
+            <CloseButton position={p} address={address} />
           </div>
         );
       })}
