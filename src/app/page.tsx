@@ -2951,11 +2951,13 @@ export default function App() {
                 </div>
               </div>
                 <TradingViewChart
-                  key={tradeChartSymbol || "default"} symbol={tradeChartSymbol ? `BINANCE:${tradeChartSymbol}USDT` : tradeChartSymbol ? `BINANCE:${tradeChartSymbol}USDT` : `BINANCE:${(commandMode === 'perp'
-                    ? (effectiveIntent.pair || 'ETH-USD').split('-')[0]
-                    : effectiveIntent.params?.output_token || 'ETH'
-                  ).replace('WBTC', 'BTC')}USDT`}
-                />
+          key={`${tradeChartSymbol || 'default'}-${chartInterval}`}
+          symbol={
+            tradeChartSymbol
+              ? `BINANCE:${String(tradeChartSymbol).toUpperCase()}USDT`
+              : `BINANCE:${(commandMode === 'perp' ? (effectiveIntent.pair || 'ETH-USD').split('-')[0] : effectiveIntent.params?.output_token || 'ETH').toUpperCase().replace('WBTC', 'BTC')}USDT`
+          }
+        />
               </div>
               <div className="border border-zinc-800 bg-[#0d1015]">
                 <div className="flex border-b border-zinc-800 text-[10px] tracking-[0.14em]">
