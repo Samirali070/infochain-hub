@@ -1,4 +1,5 @@
 'use client';
+import { saveChainLimits, setChainKill } from './chain';
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 
@@ -1993,6 +1994,9 @@ export default function App() {
   };
 
   const handleKillSwitch = (mode = 'soft') => {
+    setChainKill(true)
+      .then(() => notify('Stop confirmed on-chain.', 'red'))
+      .catch(() => notify('WARNING: on-chain stop FAILED.', 'red'));
     setKillSwitchRevoked(true);
     setConfirmModalOpen(false);
     const closedCount = openPositions.length;
@@ -2032,7 +2036,13 @@ export default function App() {
     ]);
   };
 
-  const handleReauthorizeKeys = () => {
+  const handleReauthorizeKeys = async () => {
+    try {
+      await setChainKill(false);
+    } catch {
+      notify('Still stopped: not confirmed on-chain.', 'red');
+      return;
+    }
     setKillSwitchRevoked(false);
     notify('Re-authorized ERC-4337 session keys with active guardrails.', 'emerald');
     setAuditLogs((prev) => [
@@ -3443,6 +3453,21 @@ export default function App() {
                     className="w-full h-3 accent-cyan-300"
                   />
                 </div>
+
+                <button
+                  onClick={async () => {
+                    try {
+                      notify('Confirm in MetaMask...', 'emerald');
+                      await saveChainLimits(maxTradeCap, maxLeverageCap);
+                      notify('Limits saved on-chain.', 'emerald');
+                    } catch {
+                      notify('Limits were not saved.', 'red');
+                    }
+                  }}
+                  className="w-full py-2 border border-cyan-700 bg-cyan-950/40 text-[10px] font-bold text-cyan-200"
+                >
+                  SAVE LIMITS ON-CHAIN
+                </button>
 
                 {/* Max Slippage Cap */}
                 <div className="space-y-0">
