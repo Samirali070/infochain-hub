@@ -2950,7 +2950,7 @@ export default function App() {
                 </div>
               </div>
                 <TradingViewChart
-                  symbol={`BINANCE:${(commandMode === 'perp'
+                  symbol={tradeChartSymbol ? `BINANCE:${tradeChartSymbol}USDT` : `BINANCE:${(commandMode === 'perp'
                     ? (effectiveIntent.pair || 'ETH-USD').split('-')[0]
                     : effectiveIntent.params?.output_token || 'ETH'
                   ).replace('WBTC', 'BTC')}USDT`}
