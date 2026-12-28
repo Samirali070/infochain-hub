@@ -32,6 +32,14 @@ export default function CloseButton({ position, address }: { position: unknown; 
           </button>
         ))}
       </div>
+      <div className="flex gap-1">
+        {[0.25, 0.5, 1].map((v) => (
+          <button key={v} disabled={busy} onClick={() => { setPct(v); setArmed(false); }}
+            className={`px-2 py-1 border text-[9px] font-bold ${pct === v ? "border-cyan-600 bg-cyan-950/50 text-cyan-200" : "border-zinc-800 text-zinc-500"}`}>
+            {v * 100}%
+          </button>
+        ))}
+      </div>
       <button disabled={busy} onClick={onClick}
         className={`px-2 py-1 border text-[9px] font-bold tracking-wider disabled:opacity-40 ${armed ? "border-red-500 bg-red-950/70 text-red-200" : "border-zinc-700 text-zinc-300"}`}>
         {armed ? `CONFIRM CLOSE ${pct * 100}%` : `CLOSE ${pct * 100}%`}

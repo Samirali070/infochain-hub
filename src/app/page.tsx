@@ -1,5 +1,6 @@
 'use client';
 import GmxPanel from './GmxPanel';
+import Portfolio from './Portfolio';
 import TradeHistory from './TradeHistory';
 import TradeTicket from './TradeTicket';
 import { closeAll } from './gmx';
@@ -3488,6 +3489,7 @@ export default function App() {
               </div>
                 </div>
               )}
+              <Portfolio address={walletConnected ? walletAddress : ""} />
               <GmxPanel address={walletConnected ? walletAddress : ""} />
               {/* Dual-Mode Kill Switch */}
               <div className="border border-red-900/70 bg-[#120b0d] p-4 space-y-2.5">

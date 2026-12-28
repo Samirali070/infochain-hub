@@ -60,23 +60,27 @@ export async function usdcBalance(user: string) {
 
 type Order = { market: string; collateral: string; size: bigint; worst: bigint; trigger?: bigint; type: 2 | 3 | 4 | 5 | 6; isLong: boolean; margin: bigint };
 
-async function send(o: Order) {
+async function send(...orders: Order[]) {
   const signer = await wallet();
   const from = await signer.getAddress();
   const router = new Contract(ROUTER, ABI, signer);
   let fee = parseUnits("0.001", "ether");
   for (let attempt = 0; attempt < 3; attempt++) {
     const z = ZeroAddress;
-    const order = [
-      [from, z, z, z, o.market, o.collateral, []],
-      [o.size, 0, o.trigger ?? 0, o.worst, fee, 0, 0, 0],
-      o.type, 0, o.isLong, false, false, ZeroHash, [],
-    ];
-    const calls = [router.interface.encodeFunctionData("sendWnt", [VAULT, fee])];
-    if (o.margin > BigInt(0)) calls.push(router.interface.encodeFunctionData("sendTokens", [o.collateral, VAULT, o.margin]));
-    calls.push(router.interface.encodeFunctionData("createOrder", [order]));
+    const calls: string[] = [];
+    for (const o of orders) {
+      const trigger = o.type === 5 || o.type === 6;
+      const order = [
+        [from, z, z, z, o.market, o.collateral, []],
+        [o.size, 0, o.trigger ?? 0, o.worst, fee, 0, 0, 0],
+        o.type, 0, o.isLong, false, trigger, ZeroHash, [],
+      ];
+      calls.push(router.interface.encodeFunctionData("sendWnt", [VAULT, fee]));
+      if (o.margin > BigInt(0)) calls.push(router.interface.encodeFunctionData("sendTokens", [o.collateral, VAULT, o.margin]));
+      calls.push(router.interface.encodeFunctionData("createOrder", [order]));
+    }
     try {
-      const tx = await router.multicall(calls, { value: fee, ...gas() });
+      const tx = await router.multicall(calls, { value: fee * BigInt(orders.length), ...gas() });
       await tx.wait();
       return;
     } catch (e) {
@@ -113,7 +117,7 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
   const amount = parseUnits(margin.toFixed(2), m.usdc.decimals);
   const token = new Contract(m.usdc.address, ERC20, signer);
   if ((await token.balanceOf(user)) < amount) throw new Error("Not enough USDC.SG in your wallet.");
-  if ((await token.allowance(user, SPENDER)) < amount) await (await token.approve(SPENDER, amount, gas())).wait();
+  if ((await token.allowance(user, SPENDER)) < amount) await (await token.approve(SPENDER, parseUnits("1000", m.usdc.decimals), gas())).wait();
   const before = await sizeOf(user, m.market, isLong);
   const size = parseUnits((margin * leverage).toFixed(2), 30);
   const scale = BigInt("1" + "0".repeat(m.decimals));
@@ -125,28 +129,23 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
     });
     return true;
   }
-  await send({
-    market: m.market, collateral: m.usdc.address, margin: amount, type: 2, isLong,
-    size,
+  const orders: Order[] = [{
+    market: m.market, collateral: m.usdc.address, margin: amount, type: 2, isLong, size,
     worst: worstPrice(parseUnits(m.price.toFixed(2), 30), m.decimals, isLong),
-  });
+  }];
+  for (const [type, price] of [[6, stopLoss], [5, takeProfit]] as const) {
+    if (!price || price <= 0) continue;
+    const t = parseUnits(price.toFixed(2), 30);
+    orders.push({ market: m.market, collateral: m.usdc.address, margin: BigInt(0), type, isLong, size, trigger: t / scale, worst: worstPrice(t, m.decimals, !isLong) });
+  }
+  await send(...orders);
   const ok = await confirmed(user, m.market, isLong, before);
-  if (ok && stopLoss && stopLoss > 0) {
-    const trigger30 = parseUnits(stopLoss.toFixed(2), 30);
-    await send({
-      market: m.market, collateral: m.usdc.address, margin: BigInt(0), type: 6, isLong,
-      size, trigger: trigger30 / scale, worst: worstPrice(trigger30, m.decimals, !isLong),
-    });
-  }
-  if (ok && takeProfit && takeProfit > 0) {
-    const tp30 = parseUnits(takeProfit.toFixed(2), 30);
-    await send({
-      market: m.market, collateral: m.usdc.address, margin: BigInt(0), type: 5, isLong,
-      size, trigger: tp30 / scale, worst: worstPrice(tp30, m.decimals, !isLong),
-    });
-  }
+  if (ok) log(`OPEN ${isLong ? "LONG" : "SHORT"} ${name} $${margin} x${leverage}`);
   return ok;
 }
+
+const log = (action: string) =>
+  void fetch("/api/logs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).catch(() => {});
 
 export async function closePosition(p: Position, user: string, fraction = 1) {
   const signer = await wallet();
@@ -160,7 +159,9 @@ export async function closePosition(p: Position, user: string, fraction = 1) {
     market: p.marketAddress, collateral: p.collateralTokenAddress, margin: BigInt(0), type: 4, isLong: p.isLong,
     size: fraction >= 1 ? before : (before * BigInt(Math.max(1, Math.min(100, Math.round(fraction * 100))))) / BigInt(100), worst: worstPrice(BigInt(p.markPrice), index.decimals, !p.isLong),
   });
-  return confirmed(user, p.marketAddress, p.isLong, before);
+  const ok = await confirmed(user, p.marketAddress, p.isLong, before);
+  if (ok) log(`CLOSE ${Math.round(fraction * 100)}% ${p.indexName}`);
+  return ok;
 }
 
 export async function closeAll(user: string) {
@@ -201,4 +202,23 @@ export async function setPositionTrigger(
     worst: worstPrice(trigger30, index.decimals, !p.isLong),
   });
   return true;
+}
+
+// SL and TP in one transaction = one MetaMask confirmation.
+export async function setTriggers(p: Position, user: string, sl: number, tp: number) {
+  const signer = await wallet();
+  if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
+  const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
+  const market = markets.find((m) => same(m.marketTokenAddress, p.marketAddress));
+  const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
+  if (!index) throw new Error("Unknown market.");
+  const scale = BigInt("1" + "0".repeat(index.decimals));
+  const orders: Order[] = [];
+  for (const [type, price] of [[6, sl], [5, tp]] as const) {
+    if (!(price > 0)) continue;
+    const t = parseUnits(price.toFixed(2), 30);
+    orders.push({ market: p.marketAddress, collateral: p.collateralTokenAddress, margin: BigInt(0), type, isLong: p.isLong, size: BigInt(p.sizeInUsd), trigger: t / scale, worst: worstPrice(t, index.decimals, !p.isLong) });
+  }
+  if (!orders.length) throw new Error("Enter SL and/or TP.");
+  await send(...orders);
 }

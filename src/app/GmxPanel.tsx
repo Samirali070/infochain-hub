@@ -1,7 +1,7 @@
 "use client";
 import Orders from "./Orders";
 import CloseButton from "./CloseButton";
-import { setPositionTrigger, type Position } from "./gmx";
+import { setTriggers, type Position } from "./gmx";
 import { useEffect, useState } from "react";
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 
@@ -110,8 +110,8 @@ export default function GmxPanel({ address }: { address: string }) {
                       if (!val || val <= 0) return;
                       setOrderBusy((prev) => ({ ...prev, [`${key}-SL`]: true }));
                       try {
-                        await setPositionTrigger(p as unknown as Position, address, "SL", val);
-                        setOrderMsg((prev) => ({ ...prev, [key]: `SL set @ $${val}` }));
+                        await setTriggers(p as unknown as Position, address, Number(slDraft[key]), Number(tpDraft[key]));
+                        setOrderMsg((prev) => ({ ...prev, [key]: "SL/TP sent." }));
                       } catch (err) {
                         setOrderMsg((prev) => ({ ...prev, [key]: err instanceof Error ? err.message.slice(0, 80) : "SL failed." }));
                       }
@@ -140,8 +140,8 @@ export default function GmxPanel({ address }: { address: string }) {
                       if (!val || val <= 0) return;
                       setOrderBusy((prev) => ({ ...prev, [`${key}-TP`]: true }));
                       try {
-                        await setPositionTrigger(p as unknown as Position, address, "TP", val);
-                        setOrderMsg((prev) => ({ ...prev, [key]: `TP set @ $${val}` }));
+                        await setTriggers(p as unknown as Position, address, Number(slDraft[key]), Number(tpDraft[key]));
+                        setOrderMsg((prev) => ({ ...prev, [key]: "SL/TP sent." }));
                       } catch (err) {
                         setOrderMsg((prev) => ({ ...prev, [key]: err instanceof Error ? err.message.slice(0, 80) : "TP failed." }));
                       }
