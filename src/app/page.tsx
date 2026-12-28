@@ -996,7 +996,8 @@ export default function App() {
   // Navigation & Language
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
-  const [view, setView] = useState('landing'); // 'landing' | 'terminal'
+  const [view, setView] = useState('landing');
+  const [tradeChartSymbol, setTradeChartSymbol] = useState(null); // 'landing' | 'terminal'
   const [activeTab, setActiveTab] = useState('hub'); // 'hub' | 'create' | 'agents' | 'guardrails' | 'audit' | 'ship'
   const [lang, setLang] = useState('en');
   const [faqOpen, setFaqOpen] = useState(false);
