@@ -2151,6 +2151,23 @@ export default function App() {
     ]);
   };
 
+  const handleSignAndExecute = async () => {
+    if (!walletConnected || !window.ethereum) {
+      setConfirmModalOpen(false);
+      notify('Connect your wallet first.', 'red');
+      return;
+    }
+    const message = `InfoChain test order (no funds move)\n${JSON.stringify(effectiveIntent)}\n${new Date().toISOString()}`;
+    const hex = '0x' + Array.from(new TextEncoder().encode(message), (b) => b.toString(16).padStart(2, '0')).join('');
+    try {
+      await window.ethereum.request({ method: 'personal_sign', params: [hex, walletAddress] });
+      performExecution();
+    } catch {
+      setConfirmModalOpen(false);
+      notify('Not signed. Nothing was executed.', 'red');
+    }
+  };
+
   const handleExecuteClick = () => {
     if (!policyEvaluation.passed) {
       // Log blocked attempt for tamper-evident EU AI Act trail
@@ -2330,8 +2347,7 @@ export default function App() {
                 </>
               ) : null}
               <div className="border border-zinc-800 bg-[#07090c] p-2.5 text-[10px] text-zinc-400">
-                Simulated execution inside your browser. No real funds or wallet signatures are
-                spent in this preview.
+                Simulated execution inside your browser. Your wallet signs a message. No funds move and the trade is simulated.
               </div>
             </div>
             <div className="px-4 py-3 border-t border-zinc-800 flex justify-end gap-2">
@@ -2342,7 +2358,7 @@ export default function App() {
                 CANCEL
               </button>
               <button
-                onClick={performExecution}
+                onClick={handleSignAndExecute}
                 className="px-4 py-1.5 border border-emerald-600 bg-emerald-950/50 hover:bg-emerald-900/60 text-[10px] font-bold text-emerald-200 tracking-wider"
               >
                 SIGN &amp; EXECUTE (SIM) →
