@@ -1796,19 +1796,13 @@ export default function App() {
         notify(
           err?.code === 4001
             ? 'Wallet connection rejected — staying offline.'
-            : 'Browser wallet unavailable — entering Demo Mode.'
+            : 'Could not connect the wallet.'
         );
-        if (err?.code === 4001) return;
+        return;
       }
     }
 
-    // Automatic Demo Mode fallback when no wallet extension is detected
-    setWalletConnected(true);
-    setWalletAddress('0x71C94A22B832F11c854A92f0E1D4902c492b');
-    setWalletMode('demo');
-    setWalletChainId(ARBITRUM_SEPOLIA_CHAIN_ID);
-    setWalletBalanceEth('1.2500');
-    notify('Connected Demo Wallet (Arbitrum Sepolia simulator).', 'emerald');
+    notify('No wallet found. Install MetaMask and try again.', 'red');
   };
 
   const handleSwitchArbitrumSepolia = async () => {
