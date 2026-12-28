@@ -964,6 +964,28 @@ const MonochromeSkylineBackdrop = () => (
 // ============================================================================
 // MAIN APPLICATION COMPONENT
 // ============================================================================
+function TradingViewChart({ symbol }) {
+  const ref = React.useRef(null);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return undefined;
+    box.innerHTML = '';
+    const widget = document.createElement('div');
+    widget.className = 'tradingview-widget-container__widget';
+    widget.style.height = '100%';
+    const script = document.createElement('script');
+    script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
+    script.async = true;
+    script.innerHTML = JSON.stringify({
+      autosize: true, symbol, interval: '60', timezone: 'Europe/Copenhagen',
+      theme: 'dark', style: '1', locale: 'en'
+    });
+    box.append(widget, script);
+    return () => { box.innerHTML = ''; };
+  }, [symbol]);
+  return <div ref={ref} className="tradingview-widget-container h-[360px] w-full border border-zinc-800" />;
+}
+
 export default function App() {
   const persisted = useMemo(() => loadPersistedState(), []);
 
@@ -3058,38 +3080,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Live JSON Intent Pipeline */}
-                <div className="border border-zinc-800 bg-[#07090c]">
-                  <div className="px-3 py-2 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                    <span className="font-bold tracking-[0.12em] text-zinc-300">
-                      {t.terminal.pipelineTitle} · {activeModelId}
-                    </span>
-                    <span
-                      className={`font-bold ${
-                        killSwitchRevoked
-                          ? 'text-red-400'
-                          : policyEvaluation.passed
-                          ? 'text-emerald-400'
-                          : 'text-amber-400'
-                      }`}
-                    >
-                      {policyEvaluation.label}
-                    </span>
-                  </div>
-                  <pre className="p-3 text-[11px] leading-relaxed text-cyan-200/90 overflow-x-auto">
-                    {JSON.stringify(
-                      {
-                        agent: activeAgent.name,
-                        ...effectiveIntent,
-                        deterministic_check: policyEvaluation.label,
-                        violations: policyEvaluation.reasons
-                      },
-                      null,
-                      2
-                    )}
-                  </pre>
-                </div>
-
                 {/* Live Spot Quote OR GMX v2 Perpetual Order Ticket */}
                 {commandMode === 'spot' && spotQuote ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
@@ -3251,15 +3241,21 @@ export default function App() {
                       : t.terminal.executeBtn}
                   </button>
                 </div>
+                <TradingViewChart
+                  symbol={`BINANCE:${(commandMode === 'perp'
+                    ? (effectiveIntent.pair || 'ETH-USD').split('-')[0]
+                    : effectiveIntent.params?.output_token || 'ETH'
+                  ).replace('WBTC', 'BTC')}USDT`}
+                />
               </div>
             </section>
 
             {/* RIGHT COLUMN: Deterministic Guardrails + Kill Switch + Live Positions */}
             <aside className="xl:col-span-5 space-y-5">
               {/* Guardrails Control Card */}
-              <div className="border border-zinc-800 bg-[#0d1015] p-4 space-y-4">
+              <div className="border border-zinc-800 bg-[#0d1015] p-3 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold tracking-[0.14em] text-white">
+                  <span className="text-[10px] font-bold tracking-[0.14em] text-white">
                     {t.terminal.guardTitle}
                   </span>
                   <button
@@ -3271,8 +3267,8 @@ export default function App() {
                 </div>
 
                 {/* Max Trade Cap */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-[11px]">
+                <div className="space-y-0">
+                  <div className="flex justify-between text-[10px]">
                     <span className="text-zinc-400">{t.terminal.maxTradeLabel}</span>
                     <span className="font-bold text-white">${maxTradeCap}</span>
                   </div>
@@ -3283,13 +3279,13 @@ export default function App() {
                     step={50}
                     value={maxTradeCap}
                     onChange={(e) => setMaxTradeCap(Number(e.target.value))}
-                    className="w-full accent-zinc-200"
+                    className="w-full h-3 accent-zinc-200"
                   />
                 </div>
 
                 {/* Daily Limit */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-[11px]">
+                <div className="space-y-0">
+                  <div className="flex justify-between text-[10px]">
                     <span className="text-zinc-400">{t.terminal.dailyCapLabel}</span>
                     <span className="font-bold text-white">
                       ${dailySpent} / ${dailyCap}
@@ -3302,7 +3298,7 @@ export default function App() {
                     step={100}
                     value={dailyCap}
                     onChange={(e) => setDailyCap(Number(e.target.value))}
-                    className="w-full accent-zinc-200"
+                    className="w-full h-3 accent-zinc-200"
                   />
                   <div className="h-1.5 w-full bg-zinc-900 border border-zinc-800 overflow-hidden">
                     <div
@@ -3317,8 +3313,8 @@ export default function App() {
                 </div>
 
                 {/* Max Leverage Cap */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-[11px]">
+                <div className="space-y-0">
+                  <div className="flex justify-between text-[10px]">
                     <span className="text-zinc-400">{t.terminal.maxLevLabel}</span>
                     <span className="font-bold text-cyan-200">{maxLeverageCap}x</span>
                   </div>
@@ -3329,13 +3325,13 @@ export default function App() {
                     step={1}
                     value={maxLeverageCap}
                     onChange={(e) => setMaxLeverageCap(Number(e.target.value))}
-                    className="w-full accent-cyan-300"
+                    className="w-full h-3 accent-cyan-300"
                   />
                 </div>
 
                 {/* Max Slippage Cap */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-[11px]">
+                <div className="space-y-0">
+                  <div className="flex justify-between text-[10px]">
                     <span className="text-zinc-400">{t.terminal.maxSlippageLabel}</span>
                     <span className="font-bold text-white">{maxSlippageCap.toFixed(1)}%</span>
                   </div>
@@ -3346,16 +3342,16 @@ export default function App() {
                     step={0.1}
                     value={maxSlippageCap}
                     onChange={(e) => setMaxSlippageCap(Number(e.target.value))}
-                    className="w-full accent-zinc-200"
+                    className="w-full h-3 accent-zinc-200"
                   />
                 </div>
 
                 {/* Mandatory Stop-Loss */}
-                <div className="flex items-center justify-between pt-1 text-[11px]">
+                <div className="flex items-center justify-between pt-1 text-[10px]">
                   <span className="text-zinc-400">{t.terminal.mandatorySlLabel}</span>
                   <button
                     onClick={() => setMandatoryStopLoss((prev) => !prev)}
-                    className={`px-2.5 py-1 border text-[10px] font-bold ${
+                    className={`px-2 py-0.5 border text-[10px] font-bold ${
                       mandatoryStopLoss
                         ? 'border-emerald-700 bg-emerald-950/40 text-emerald-300'
                         : 'border-amber-700 bg-amber-950/40 text-amber-300'
@@ -3366,7 +3362,7 @@ export default function App() {
                 </div>
 
                 {/* Whitelisted DEX Routers */}
-                <div className="space-y-1.5 pt-1">
+                <div className="space-y-1">
                   <div className="text-[10px] text-zinc-500 tracking-wider">
                     {t.terminal.dexLabel}
                   </div>
@@ -3377,7 +3373,7 @@ export default function App() {
                         <button
                           key={dex}
                           onClick={() => toggleDex(dex)}
-                          className={`px-2 py-1 border text-[9px] transition-colors ${
+                          className={`px-1.5 py-0.5 border text-[9px] transition-colors ${
                             on
                               ? 'border-emerald-700/70 bg-emerald-950/30 text-emerald-300'
                               : 'border-zinc-800 bg-zinc-950 text-zinc-500'
