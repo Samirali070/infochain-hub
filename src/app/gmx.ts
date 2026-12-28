@@ -35,8 +35,16 @@ export async function marketInfo(name: "BTC" | "ETH" | "LINK") {
   const usdc = tokens.find((t) => t.symbol === "USDC.SG");
   const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
   if (!market || !usdc || !index) throw new Error("Market unavailable.");
-  const c = (await sdk.fetchOhlcv({ symbol: name, timeframe: "1m", limit: 2 })) as unknown as { timestamp: number; close: number }[];
-  const price = Number([...c].sort((a, b) => b.timestamp - a.timestamp)[0].close);
+  let price = 0;
+  try {
+    const c = (await sdk.fetchOhlcv({ symbol: name, timeframe: "1m", limit: 2 })) as unknown as { timestamp: number; close: number }[];
+    price = Number([...c].sort((a, b) => b.timestamp - a.timestamp)[0].close);
+  } catch {
+    const res = await fetch("https://arbitrum-api.gmxinfra.io/prices/tickers");
+    const rows = (await res.json()) as { tokenSymbol?: string; minPrice?: string; maxPrice?: string }[];
+    const match = rows.find((r) => String(r.tokenSymbol || "").toUpperCase() === name);
+    if (match?.minPrice) price = Number(match.minPrice) / Math.pow(10, 30 - index.decimals);
+  }
   return { market: market.marketTokenAddress, usdc, decimals: index.decimals, price };
 }
 
