@@ -335,28 +335,54 @@ const ARBITRUM_ONE_CHAIN_ID = '0xa4b1'; // 42161
 const ALL_DEXS = ['UNISWAP V3', 'COWSWAP', '1INCH', 'CURVE', 'GMX V2'];
 const ALL_PAIRS = ['ETH/USDC', 'WBTC/USDC', 'LINK/USDC', 'ARB/USDC'];
 
-const GMX_FALLBACK_PRICES = {
+
+type SimulatedPosition = {
+  id: string;
+  pair: string;
+  baseSymbol: string;
+  side: "LONG" | "SHORT";
+  collateralUsd: number;
+  leverage: number;
+  entryPrice: number;
+  stopLoss: number | null;
+  openedAt: string;
+  agentName: string;
+};
+
+type AuditEntry = {
+  id: string;
+  timestamp: string;
+  promptHash: string;
+  modelId: string;
+  intent: string;
+  status: string;
+  txHash: string;
+};
+
+type GmxPrices = Partial<Record<string, number>>;
+
+const GMX_FALLBACK_PRICES: GmxPrices = {
   ETH: 2820,
   BTC: 94500,
   LINK: 21.4,
   ARB: 0.78
 };
 
-const GMX_TOKEN_DECIMALS = {
+const GMX_TOKEN_DECIMALS: Partial<Record<string, number>> = {
   ETH: 18,
   BTC: 8,
   LINK: 18,
   ARB: 18
 };
 
-const GMX_MARKET_LABELS = {
+const GMX_MARKET_LABELS: Partial<Record<string, string>> = {
   'ETH-USD': 'ETH/USD [WETH-USDC]',
   'BTC-USD': 'BTC/USD [WBTC-USDC]',
   'LINK-USD': 'LINK/USD [LINK-USDC]',
   'ARB-USD': 'ARB/USD [ARB-USDC]'
 };
 
-const INITIAL_POSITIONS = [
+const INITIAL_POSITIONS: SimulatedPosition[] = [
   {
     id: 'pos-seed-eth',
     pair: 'ETH-USD',
@@ -545,21 +571,23 @@ const REPO_STARTER_FILES = [
 ];
 
 // --- Utility Helpers ---
-const parseNumber = (val, fallback = 0) => {
+function parseNumber(val: unknown, fallback?: number): number;
+function parseNumber(val: unknown, fallback: null): number | null;
+function parseNumber(val: unknown, fallback: number | null = 0): number | null {
   if (val === null || val === undefined || val === '') return fallback;
   const cleaned = String(val).replace(/[$,\s%]/g, '');
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : fallback;
 };
 
-const formatCleanNumber = (num) => {
+const formatCleanNumber = (num: number) => {
   if (!Number.isFinite(num)) return '0';
   if (num >= 1000) return Math.round(num).toLocaleString('en-US');
   if (num >= 10) return Number(num.toFixed(2)).toString();
   return Number(num.toFixed(4)).toString();
 };
 
-const formatUsd = (num, decimals = 2) => {
+const formatUsd = (num: number, decimals = 2) => {
   if (!Number.isFinite(num)) return '$0.00';
   return `$${num.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
@@ -567,13 +595,13 @@ const formatUsd = (num, decimals = 2) => {
   })}`;
 };
 
-const formatAddress = (addr) => {
+const formatAddress = (addr: string) => {
   if (!addr || addr.length < 10) return addr || '';
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
 };
 
 // Target-safe BigInt wei->ETH formatting (avoids literal `n` syntax issues on older targets)
-const formatHexWeiToEth = (hex) => {
+const formatHexWeiToEth = (hex: string) => {
   try {
     if (!hex || hex === '0x') return '0.0000';
     const wei = BigInt(hex);
@@ -587,7 +615,7 @@ const formatHexWeiToEth = (hex) => {
   }
 };
 
-const mockHash = (input) => {
+const mockHash = (input: unknown) => {
   let h = 2166136261;
   const str = String(input || '');
   for (let i = 0; i < str.length; i += 1) {
@@ -620,7 +648,7 @@ const loadPersistedState = () => {
   }
 };
 
-const copyTextToClipboard = async (text) => {
+const copyTextToClipboard = async (text: string) => {
   try {
     if (navigator?.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -646,7 +674,7 @@ const copyTextToClipboard = async (text) => {
 };
 
 // Offline deterministic regex intent simulator ($0 Local Simulator mode)
-const parsePrompt = (promptText, mode, livePrices = GMX_FALLBACK_PRICES) => {
+const parsePrompt = (promptText: string, mode: string, livePrices: GmxPrices = GMX_FALLBACK_PRICES): TradingIntent => {
   const text = String(promptText || '');
   const lower = text.toLowerCase();
 
@@ -744,8 +772,72 @@ const parsePrompt = (promptText, mode, livePrices = GMX_FALLBACK_PRICES) => {
 };
 
 // Normalize live LLM JSON output strictly to the deterministic guardrail schema
-const normalizeIntent = (raw, mode) => {
-  const toPositiveNum = (v, fallback) => {
+
+type SavedAgent = (typeof INITIAL_SAVED_AGENTS)[number];
+
+type AgentTemplate = (typeof CREATOR_TEMPLATES)[number] & {
+  isCustom?: boolean;
+};
+
+type SpotParams = {
+  input_token: string;
+  output_token: string;
+  pair: string;
+  amount_usd: number;
+  target_price: string;
+  max_slippage_pct: number;
+  route: string;
+};
+
+type TradingIntent =
+  | {
+      action: "OPEN_PERP";
+      pair: string;
+      side: "LONG" | "SHORT";
+      collateral_usdc: number;
+      leverage: number;
+      stop_loss: number | null;
+      margin_mode: string;
+      route: string;
+      params?: never;
+    }
+  | {
+      action: "SWAP" | "REBALANCE";
+      params: SpotParams;
+      pair?: never;
+      side?: never;
+      collateral_usdc?: never;
+      leverage?: never;
+      stop_loss?: never;
+      margin_mode?: never;
+      route?: never;
+    };
+
+type AgentConfig = {
+  mode: string;
+  pair: string;
+  amount: number;
+  side?: string;
+  leverage?: number;
+  useStopLoss?: boolean;
+  stopLoss?: number;
+  slippage?: number;
+  dex?: string;
+  condType?: string;
+  condPrice?: number;
+};
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null
+    ? value as Record<string, unknown>
+    : {};
+}
+
+const normalizeIntent = (value: unknown, mode: string): TradingIntent => {
+  const raw = asRecord(value);
+  function toPositiveNum(v: unknown, fallback: number): number;
+  function toPositiveNum(v: unknown, fallback: null): number | null;
+  function toPositiveNum(v: unknown, fallback: number | null): number | null {
     if (v === null || v === undefined || v === '') return fallback;
     const cleaned = typeof v === 'string' ? v.replace(/[$,\s%]/g, '') : v;
     const n = Number(cleaned);
@@ -773,7 +865,7 @@ const normalizeIntent = (raw, mode) => {
     };
   }
 
-  const p = raw?.params && typeof raw.params === 'object' ? raw.params : raw || {};
+  const p = raw.params && typeof raw.params === 'object' ? asRecord(raw.params) : raw;
   const inputToken = String(p.input_token || 'USDC').toUpperCase();
   const outputToken = String(p.output_token || 'ETH').toUpperCase();
   const pair = p.pair
@@ -797,7 +889,7 @@ const normalizeIntent = (raw, mode) => {
 };
 
 // Build natural-language rules from the Agent Creation page quick-parameter controls
-const buildPromptFromConfig = (cfg) => {
+const buildPromptFromConfig = (cfg: AgentConfig) => {
   if (cfg.mode === 'perp') {
     const sideWord = cfg.side === 'SHORT' ? 'Short' : 'Long';
     const basePair = cfg.pair.includes('-')
@@ -824,7 +916,7 @@ const buildPromptFromConfig = (cfg) => {
 };
 
 // Auto-generate crisp dashboard bullet points from parsed agent intent
-const buildAutoBullets = (mode, intent) => {
+const buildAutoBullets = (mode: string, intent: TradingIntent) => {
   if (mode === 'perp') {
     const notional = Math.round((intent.collateral_usdc || 0) * (intent.leverage || 1));
     return [
@@ -835,7 +927,7 @@ const buildAutoBullets = (mode, intent) => {
         : 'No stop-loss configured (blocked if Mandatory SL is on)'
     ];
   }
-  const p = intent.params || {};
+  const p: Partial<SpotParams> = intent.params || {};
   return [
     `${intent.action === 'REBALANCE' ? 'Rebalances' : 'Swaps'} $${p.amount_usd ?? 0} USDC → ${p.output_token || 'ETH'}`,
     `Trigger: ${p.target_price || 'MARKET'} · Max slippage ${p.max_slippage_pct ?? 0.5}%`,
@@ -968,8 +1060,8 @@ const MonochromeSkylineBackdrop = () => (
 // ============================================================================
 // MAIN APPLICATION COMPONENT
 // ============================================================================
-function TradingViewChart({ symbol }) {
-  const ref = React.useRef(null);
+function TradingViewChart({ symbol }: { symbol: string }) {
+  const ref = React.useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.innerHTML = '';
     const box = ref.current;
@@ -998,20 +1090,20 @@ export default function App() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   const [view, setView] = useState('landing');
-  const [tradeChartSymbol, setTradeChartSymbol] = useState(null); // 'landing' | 'terminal'
+  const [tradeChartSymbol, setTradeChartSymbol] = useState<string | null>(null); // 'landing' | 'terminal'
   const [activeTab, setActiveTab] = useState('hub'); // 'hub' | 'create' | 'agents' | 'guardrails' | 'audit' | 'ship'
-  const [lang, setLang] = useState('en');
+  const [lang, setLang] = useState<keyof typeof I18N>('en');
   const [faqOpen, setFaqOpen] = useState(false);
   const [dockTab, setDockTab] = useState('agents');
   const [sideTab, setSideTab] = useState('trade');
   const t = I18N[lang];
 
   // Saved Agents Roster (replaces the old raw Hub text input)
-  const initialAgents =
+  const initialAgents: SavedAgent[] =
     Array.isArray(persisted?.savedAgents) && persisted.savedAgents.length > 0
       ? persisted.savedAgents
       : INITIAL_SAVED_AGENTS;
-  const [savedAgents, setSavedAgents] = useState(initialAgents);
+  const [savedAgents, setSavedAgents] = useState<SavedAgent[]>(initialAgents);
   const [selectedAgentId, setSelectedAgentId] = useState(() => {
     const persistedId = persisted?.selectedAgentId;
     return initialAgents.some((a) => a.id === persistedId) ? persistedId : initialAgents[0].id;
@@ -1022,11 +1114,11 @@ export default function App() {
   const hasInjectedWallet = typeof window !== 'undefined' && Boolean(window.ethereum);
   const [walletConnected, setWalletConnected] = useState(false);
   const [walletAddress, setWalletAddress] = useState('');
-  const [walletMode, setWalletMode] = useState(null); // 'injected' | 'demo' | null
+  const [walletMode, setWalletMode] = useState<"injected" | "demo" | null>(null); // 'injected' | 'demo' | null
   const [walletChainId, setWalletChainId] = useState('');
-  const [walletBalanceEth, setWalletBalanceEth] = useState(null);
+  const [walletBalanceEth, setWalletBalanceEth] = useState<string | null>(null);
   const [killSwitchRevoked, setKillSwitchRevoked] = useState(false);
-  const [openPositions, setOpenPositions] = useState(
+  const [openPositions, setOpenPositions] = useState<SimulatedPosition[]>(
     Array.isArray(persisted?.openPositions) ? persisted.openPositions : INITIAL_POSITIONS
   );
   const [executionMode, setExecutionMode] = useState('ask'); // 'ask' | 'auto'
@@ -1039,7 +1131,7 @@ export default function App() {
   const [dailyCap, setDailyCap] = useState(
     Number.isFinite(Number(persisted?.dailyCap)) ? Number(persisted.dailyCap) : 2000
   );
-  const [dailySpent, setDailySpent] = useState(
+  const [dailySpent, setDailySpent] = useState<number>(
     Number.isFinite(Number(persisted?.dailySpent)) ? Number(persisted.dailySpent) : 350
   );
   const [maxLeverageCap, setMaxLeverageCap] = useState(
@@ -1048,13 +1140,13 @@ export default function App() {
   const [maxSlippageCap, setMaxSlippageCap] = useState(
     Number.isFinite(Number(persisted?.maxSlippageCap)) ? Number(persisted.maxSlippageCap) : 1.0
   );
-  const [mandatoryStopLoss, setMandatoryStopLoss] = useState(persisted?.mandatoryStopLoss ?? true);
-  const [enabledDexs, setEnabledDexs] = useState(
+  const [mandatoryStopLoss, setMandatoryStopLoss] = useState<boolean>(persisted?.mandatoryStopLoss ?? true);
+  const [enabledDexs, setEnabledDexs] = useState<string[]>(
     Array.isArray(persisted?.enabledDexs)
       ? persisted.enabledDexs
       : ['UNISWAP V3', 'COWSWAP', '1INCH', 'GMX V2']
   );
-  const [allowedPairs, setAllowedPairs] = useState(
+  const [allowedPairs, setAllowedPairs] = useState<string[]>(
     Array.isArray(persisted?.allowedPairs)
       ? persisted.allowedPairs
       : ['ETH/USDC', 'WBTC/USDC', 'LINK/USDC']
@@ -1064,23 +1156,23 @@ export default function App() {
   const [gmxOrderMode, setGmxOrderMode] = useState('express'); // 'express' | 'classic'
   const [gmxPrices, setGmxPrices] = useState(GMX_FALLBACK_PRICES);
   const [oracleStatus, setOracleStatus] = useState('fallback'); // 'loading' | 'live' | 'fallback'
-  const [oracleUpdatedAt, setOracleUpdatedAt] = useState(null);
+  const [oracleUpdatedAt, setOracleUpdatedAt] = useState<string | null>(null);
 
   // Live LLM Intent Engine State (API key stays strictly in RAM; never saved)
   const [llmProvider, setLlmProvider] = useState('local'); // 'local' | 'gemini' | 'openai'
   const [llmModel, setLlmModel] = useState('gemini-3.5-flash-lite');
   const [llmApiKey, setLlmApiKey] = useState('');
-  const [llmIntentOverride, setLlmIntentOverride] = useState(null);
+  const [llmIntentOverride, setLlmIntentOverride] = useState<TradingIntent | null>(null);
   const [llmLoading, setLlmLoading] = useState(false);
-  const [llmError, setLlmError] = useState(null);
-  const [copiedId, setCopiedId] = useState(null);
+  const [llmError, setLlmError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [agentFilter, setAgentFilter] = useState('all'); // 'all' | 'spot' | 'perp'
-  const [customTemplates, setCustomTemplates] = useState(
+  const [customTemplates, setCustomTemplates] = useState<AgentTemplate[]>(
     Array.isArray(persisted?.customTemplates) ? persisted.customTemplates : []
   );
 
   // Dedicated Agent Creation Page State (`create` tab)
-  const [editingAgentId, setEditingAgentId] = useState(null);
+  const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const [draftCategory, setDraftCategory] = useState('Custom Strategy');
   const [draftMode, setDraftMode] = useState('spot');
@@ -1112,14 +1204,14 @@ export default function App() {
   const [showSdkPayload, setShowSdkPayload] = useState(false);
 
   // Audit & Toast State
-  const [auditLogs, setAuditLogs] = useState(
+  const [auditLogs, setAuditLogs] = useState<AuditEntry[]>(
     Array.isArray(persisted?.auditLogs) && persisted.auditLogs.length > 0
       ? persisted.auditLogs
       : INITIAL_LOGS
   );
-  const [toast, setToast] = useState(null);
+  const [toast, setToast] = useState<{ message: string; tone: string; id: number } | null>(null);
 
-  const notify = useCallback((message, tone = 'neutral') => {
+  const notify = useCallback((message: string, tone = 'neutral') => {
     setToast({ message, tone, id: Date.now() });
   }, []);
 
@@ -1130,7 +1222,7 @@ export default function App() {
   }, [toast]);
 
   // On-chain truth: what the contract has actually saved
-  const [chainState, setChainState] = useState(null);
+  const [chainState, setChainState] = useState<{ maxTrade: number; maxLev: number; killed: boolean } | null>(null);
   const [chainPending, setChainPending] = useState(false);
   const refreshChain = useCallback(async (syncSliders = false) => {
     if (!walletAddress) {
@@ -1157,12 +1249,13 @@ export default function App() {
 
   // Reconnect silently on reload if the wallet already approved this site
   useEffect(() => {
-    if (!window.ethereum) return;
+    const ethereum = window.ethereum;
+    if (!ethereum) return;
     (async () => {
       try {
-        const [addr] = await window.ethereum.request({ method: 'eth_accounts' });
+        const [addr] = await ethereum.request({ method: 'eth_accounts' });
         if (!addr) return;
-        setWalletChainId(await window.ethereum.request({ method: 'eth_chainId' }));
+        setWalletChainId(await ethereum.request({ method: 'eth_chainId' }));
         setWalletAddress(addr);
         setWalletMode('injected');
         setWalletConnected(true);
@@ -1208,6 +1301,7 @@ export default function App() {
         const key = sym === 'WBTC' ? 'BTC' : sym === 'WETH' ? 'ETH' : sym;
         if (!(key in GMX_TOKEN_DECIMALS)) return;
         const decimals = GMX_TOKEN_DECIMALS[key];
+        if (typeof decimals !== 'number') return;
         const scale = Math.pow(10, 30 - decimals);
         const minP = Number(row?.minPrice);
         const maxP = Number(row?.maxPrice);
@@ -1283,7 +1377,7 @@ export default function App() {
       return undefined;
     }
 
-    const onAccountsChanged = async (accounts) => {
+    const onAccountsChanged = async (accounts: string[]) => {
       const nextAddr = accounts?.[0];
       if (!nextAddr) {
         setWalletConnected(false);
@@ -1296,18 +1390,18 @@ export default function App() {
       }
       setWalletAddress(nextAddr);
       try {
-        const hexBal = await window.ethereum.request({
+        const hexBal = await window.ethereum?.request({
           method: 'eth_getBalance',
           params: [nextAddr, 'latest']
         });
-        setWalletBalanceEth(formatHexWeiToEth(hexBal));
+        setWalletBalanceEth(hexBal ? formatHexWeiToEth(hexBal) : null);
       } catch {
         setWalletBalanceEth(null);
       }
       notify(`Switched wallet: ${formatAddress(nextAddr)}`);
     };
 
-    const onChainChanged = (nextChainId) => {
+    const onChainChanged = (nextChainId: string) => {
       setWalletChainId(String(nextChainId || ''));
       notify(`Network changed: ${nextChainId}`);
     };
@@ -1324,7 +1418,7 @@ export default function App() {
 
   // Real-time JSON parsing & deterministic policy validation (reusable per agent card)
   const evaluateIntentPolicy = useCallback(
-    (intent, mode) => {
+    (intent: TradingIntent, mode: string) => {
       const reasons = [];
       if (killSwitchRevoked) reasons.push('SESSION_KEY_REVOKED');
 
@@ -1420,7 +1514,7 @@ export default function App() {
   // Live Spot Swap output estimate using the read-only oracle feed
   const spotQuote = useMemo(() => {
     if (commandMode !== 'spot') return null;
-    const p = effectiveIntent.params || {};
+    const p: Partial<SpotParams> = effectiveIntent.params || {};
     const outRaw = String(p.output_token || 'ETH').toUpperCase();
     const key = outRaw === 'WBTC' ? 'BTC' : outRaw;
     const unitPrice = key === 'USDC' ? 1 : gmxPrices[key] ?? GMX_FALLBACK_PRICES[key] ?? 2800;
@@ -1545,7 +1639,7 @@ export default function App() {
   }, [auditLogs, auditFilter, auditQuery]);
 
   // Combined templates (user-created + marketplace)
-  const allTemplates = useMemo(
+  const allTemplates = useMemo<AgentTemplate[]>(
     () => [...customTemplates, ...CREATOR_TEMPLATES],
     [customTemplates]
   );
@@ -1555,7 +1649,7 @@ export default function App() {
   }, [allTemplates, agentFilter]);
 
   // --- Handlers: Saved Agents CRUD & Builder ---
-  const handleSelectAgent = (agent) => {
+  const handleSelectAgent = (agent: SavedAgent) => {
     setTradeChartSymbol(null);
     setSelectedAgentId(agent.id);
     setLlmIntentOverride(null);
@@ -1608,7 +1702,7 @@ export default function App() {
     setActiveTab('create');
   };
 
-  const handleEditAgent = (agent) => {
+  const handleEditAgent = (agent: SavedAgent) => {
     const parsed = parsePrompt(agent.prompt, agent.mode, gmxPrices);
     setEditingAgentId(agent.id);
     setDraftName(agent.name);
@@ -1627,11 +1721,11 @@ export default function App() {
       setQbUseStopLoss(Boolean(parsed.stop_loss));
       setQbStopLoss(parsed.stop_loss || Math.round((gmxPrices.ETH || 2800) * 0.95));
     } else {
-      const p = parsed.params || {};
+      const p: Partial<SpotParams> = parsed.params || {};
       setQbPair(p.pair || 'ETH/USDC');
       setQbAmount(p.amount_usd || 300);
       setQbSlippage(p.max_slippage_pct || 0.5);
-      setQbDex(ALL_DEXS.includes(p.route) && p.route !== 'GMX V2' ? p.route : 'UNISWAP V3');
+      setQbDex(typeof p.route === 'string' && ALL_DEXS.includes(p.route) && p.route !== 'GMX V2' ? p.route : 'UNISWAP V3');
       if (String(p.target_price || '').startsWith('>')) {
         setQbCondType('above');
         setQbCondPrice(parseNumber(String(p.target_price).replace(/[^0-9.]/g, ''), 2800));
@@ -1647,7 +1741,7 @@ export default function App() {
     setActiveTab('create');
   };
 
-  const handleDuplicateAgent = (agent) => {
+  const handleDuplicateAgent = (agent: SavedAgent) => {
     const copy = {
       ...agent,
       id: `agent-${Date.now()}`,
@@ -1659,7 +1753,7 @@ export default function App() {
     notify(`Duplicated "${agent.name}" → "${copy.name}".`, 'emerald');
   };
 
-  const handleDeleteSavedAgent = (agentId) => {
+  const handleDeleteSavedAgent = (agentId: string) => {
     if (savedAgents.length <= 1) {
       notify('Keep at least one agent in your Hub — edit it or create another first.', 'red');
       return;
@@ -1675,7 +1769,7 @@ export default function App() {
     notify(`Deleted agent "${target?.name || 'profile'}".`);
   };
 
-  const handleDraftModeToggle = (nextMode) => {
+  const handleDraftModeToggle = (nextMode: string) => {
     setDraftMode(nextMode);
     if (nextMode === 'perp') {
       const pair = 'ETH-USD';
@@ -1744,15 +1838,15 @@ export default function App() {
     setDraftBulletInput('');
   };
 
-  const handleUpdateDraftBullet = (idx, value) => {
+  const handleUpdateDraftBullet = (idx: number, value: string) => {
     setDraftBullets((prev) => prev.map((b, i) => (i === idx ? value : b)));
   };
 
-  const handleRemoveDraftBullet = (idx) => {
+  const handleRemoveDraftBullet = (idx: number) => {
     setDraftBullets((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleSaveAgent = (e) => {
+  const handleSaveAgent = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const cleanName = draftName.trim();
     if (!cleanName) {
@@ -1837,11 +1931,11 @@ export default function App() {
         const chainId = await window.ethereum.request({ method: 'eth_chainId' });
         let ethBal = null;
         try {
-          const hexBal = await window.ethereum.request({
+          const hexBal = await window.ethereum?.request({
             method: 'eth_getBalance',
             params: [addr, 'latest']
           });
-          ethBal = formatHexWeiToEth(hexBal);
+          ethBal = hexBal ? formatHexWeiToEth(hexBal) : null;
         } catch {
           ethBal = null;
         }
@@ -1854,7 +1948,7 @@ export default function App() {
         return;
       } catch (err) {
         notify(
-          err?.code === 4001
+          typeof err === 'object' && err !== null && 'code' in err && err.code === 4001
             ? 'Wallet connection rejected — staying offline.'
             : 'Could not connect the wallet.'
         );
@@ -1879,7 +1973,7 @@ export default function App() {
       setWalletChainId(ARBITRUM_SEPOLIA_CHAIN_ID);
       notify('Switched to Arbitrum Sepolia (421614).', 'emerald');
     } catch (err) {
-      if (err?.code === 4902) {
+      if (typeof err === 'object' && err !== null && 'code' in err && err.code === 4902) {
         try {
           await window.ethereum.request({
             method: 'wallet_addEthereumChain',
@@ -1932,7 +2026,7 @@ export default function App() {
     notify(`Updated "${activeAgent.name}" stop-loss to $${cleanSl}.`, 'emerald');
   };
 
-  const handleProviderChange = (provider) => {
+  const handleProviderChange = (provider: string) => {
     setLlmProvider(provider);
     setLlmIntentOverride(null);
     setLlmError(null);
@@ -2000,25 +2094,25 @@ export default function App() {
       setLlmIntentOverride(normalized);
       notify(`Parsed "${activeAgent.name}" via ${llmModel} (guardrails active).`, 'emerald');
     } catch (err) {
-      setLlmError(err?.message || 'Could not parse AI response as JSON.');
+      setLlmError(err instanceof Error && err.message ? err.message : 'Could not parse AI response as JSON.');
     } finally {
       setLlmLoading(false);
     }
   };
 
-  const toggleDex = (dex) => {
+  const toggleDex = (dex: string) => {
     setEnabledDexs((prev) =>
       prev.includes(dex) ? prev.filter((item) => item !== dex) : [...prev, dex]
     );
   };
 
-  const togglePair = (pair) => {
+  const togglePair = (pair: string) => {
     setAllowedPairs((prev) =>
       prev.includes(pair) ? prev.filter((item) => item !== pair) : [...prev, pair]
     );
   };
 
-  const handleAdoptTemplate = (tpl) => {
+  const handleAdoptTemplate = (tpl: AgentTemplate) => {
     const existing = savedAgents.find(
       (a) => a.name.toLowerCase() === tpl.name.toLowerCase() && a.prompt === tpl.prompt
     );
@@ -2045,7 +2139,7 @@ export default function App() {
     notify(`Adopted "${tpl.name}" into Saved Agents (${tpl.price} · 0% perf fee)`, 'emerald');
   };
 
-  const handleDeleteCustomTemplate = (id) => {
+  const handleDeleteCustomTemplate = (id: string) => {
     setCustomTemplates((prev) => prev.filter((tpl) => tpl.id !== id));
     notify('Removed custom template.');
   };
@@ -2129,7 +2223,7 @@ export default function App() {
     ]);
   };
 
-  const handleClosePosition = (posId) => {
+  const handleClosePosition = (posId: string) => {
     const pos = positionsWithPnl.find((p) => p.id === posId);
     if (!pos) return;
     setOpenPositions((prev) => prev.filter((p) => p.id !== posId));
@@ -2282,7 +2376,7 @@ export default function App() {
     }
   };
 
-  const handleCopy = async (id, text) => {
+  const handleCopy = async (id: string, text: string) => {
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedId(id);
