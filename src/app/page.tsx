@@ -1450,7 +1450,9 @@ export default function App() {
           : pos.side === 'LONG'
           ? pos.entryPrice * Math.max(0, 1 - 1 / pos.leverage + 0.006)
           : pos.entryPrice * (1 + 1 / pos.leverage - 0.006);
-      return { ...pos, markPrice, sizeDeltaUsd, pnlUsd, roePct, liqPrice };
+      const isLiq = liqPrice > 0 && (pos.side === 'LONG' ? markPrice <= liqPrice : markPrice >= liqPrice);
+      return { ...pos, markPrice, sizeDeltaUsd, liqPrice, isLiq,
+        pnlUsd: isLiq ? -pos.collateralUsd : pnlUsd, roePct: isLiq ? -100 : roePct };
     });
   }, [openPositions, gmxPrices]);
 
@@ -3066,6 +3068,7 @@ export default function App() {
                             </span>
                             <span className="font-bold text-white">{pos.pair}</span>
                             <span className="text-zinc-500">{pos.leverage}x</span>
+                            {pos.isLiq && <span className="text-red-400 font-bold">LIQUIDATED</span>}
                           </div>
                           <button
                             onClick={() => handleClosePosition(pos.id)}
