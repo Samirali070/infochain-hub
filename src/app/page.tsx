@@ -3317,6 +3317,7 @@ export default function App() {
                   )}
                 </div>
               </div>
+              <TradeHistory key={walletAddress} address={walletConnected ? walletAddress : ""} />
             </section>
             <aside className="lg:col-span-4 space-y-3 min-w-0">
               <div className="flex border border-zinc-800 text-[10px] tracking-[0.14em]">
@@ -3488,7 +3489,6 @@ export default function App() {
                 </div>
               )}
               <GmxPanel address={walletConnected ? walletAddress : ""} />
-              <TradeHistory key={walletAddress} address={walletConnected ? walletAddress : ""} />
               {/* Dual-Mode Kill Switch */}
               <div className="border border-red-900/70 bg-[#120b0d] p-4 space-y-2.5">
                 <div className="flex items-center justify-between">

@@ -187,87 +187,96 @@ export default function TradeHistory({
         <p className="text-zinc-500">No trade history returned.</p>
       )}
 
-      <div className="max-h-[440px] overflow-y-auto space-y-2">
+      <div className="max-h-[320px] overflow-auto">
+        <table className="w-full min-w-[640px] text-left text-[10px]">
+          <thead className="sticky top-0 bg-[#0d1015] text-zinc-500">
+            <tr className="border-b border-zinc-800">
+              {["MARKET", "SIDE", "TYPE", "SIZE", "GMX PNL", "STATUS", "TIME", "TX"].map(label => (
+                <th key={label} className="px-2 py-2 font-medium whitespace-nowrap">
+                  {label}
+                </th>
+              ))}
+            </tr>
+          </thead>
 
-        {trades.map(t => {
-          const market = t.marketAddress
-            ? markets[t.marketAddress.toLowerCase()] ||
-              t.marketAddress.slice(0, 10) + "..."
-            : "—";
+          <tbody>
+            {trades.map(t => {
+              const market = t.marketAddress
+                ? markets[t.marketAddress.toLowerCase()] ||
+                  t.marketAddress.slice(0, 10) + "..."
+                : "—";
 
-          const executed = t.eventName === "OrderExecuted";
+              const executed = t.eventName === "OrderExecuted";
 
-          const validHash =
-            /^0x[0-9a-fA-F]{64}$/.test(t.transactionHash);
+              const validHash =
+                /^0x[0-9a-fA-F]{64}$/.test(t.transactionHash);
 
-          const timestamp = new Date(
-            t.timestamp < 1e12 ? t.timestamp * 1000 : t.timestamp
-          );
+              const timestamp = new Date(
+                t.timestamp < 1e12 ? t.timestamp * 1000 : t.timestamp
+              );
 
-          return (
-            <div key={t.id} className="border border-zinc-800 p-3 space-y-2">
+              return (
+                <tr key={t.id} className="border-b border-zinc-800 hover:bg-white/[0.03]">
 
-              <div className="flex justify-between gap-2">
-                <span className="font-bold text-white">{market}</span>
+                  <td className="px-2 py-3 font-bold text-white">
+                    {market.split(" [")[0]}
+                  </td>
 
-                <span className={
-                  executed ? "text-emerald-300" : "text-zinc-400"
-                }>
-                  {t.eventName}
-                </span>
-              </div>
+                  <td className={`px-2 py-3 font-bold ${
+                    t.isLong === true ? "text-emerald-300" :
+                    t.isLong === false ? "text-red-300" :
+                    "text-zinc-400"
+                  }`}>
+                    {t.isLong === true ? "LONG" :
+                     t.isLong === false ? "SHORT" : "—"}
+                  </td>
 
-              <div className="text-zinc-400">
-                {orderName(t.orderType)}
-                {" · "}
-                {typeof t.isLong === "boolean"
-                  ? t.isLong ? "LONG" : "SHORT"
-                  : "—"}
-              </div>
+                  <td className="px-2 py-3 text-zinc-400">
+                    {orderName(t.orderType)}
+                  </td>
 
-              <div className="grid grid-cols-2 gap-2">
-
-                <div>
-                  <div className="text-zinc-500">SIZE DELTA</div>
-                  <div className="font-bold text-white">
+                  <td className="px-2 py-3 text-white whitespace-nowrap">
                     {usd(t.sizeDeltaUsd)}
-                  </div>
-                </div>
+                  </td>
 
-                <div>
-                  <div className="text-zinc-500">GMX PNL</div>
-                  <div className={
-                    executed && t.pnlUsd != null && Number(t.pnlUsd) < 0
-                      ? "font-bold text-red-300"
-                      : "font-bold text-zinc-200"
-                  }>
+                  <td className={`px-2 py-3 whitespace-nowrap ${
+                    !executed || t.pnlUsd == null
+                      ? "text-zinc-500"
+                      : Number(t.pnlUsd) < 0
+                      ? "text-red-300"
+                      : "text-emerald-300"
+                  }`}>
                     {executed ? usd(t.pnlUsd) : "—"}
-                  </div>
-                </div>
+                  </td>
 
-              </div>
+                  <td className={`px-2 py-3 ${
+                    executed ? "text-emerald-300" : "text-zinc-400"
+                  }`}>
+                    {t.eventName.replace(/^Order/, "")}
+                  </td>
 
-              <div className="flex justify-between border-t border-zinc-800 pt-2">
-                <span className="text-zinc-500">
-                  {timestamp.toLocaleString("en-GB")}
-                </span>
+                  <td className="px-2 py-3 text-zinc-500 whitespace-nowrap">
+                    {timestamp.toLocaleString("en-GB")}
+                  </td>
 
-                {validHash && (
-                  <a
-                    href={`https://sepolia.arbiscan.io/tx/${t.transactionHash}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-cyan-300 hover:underline"
-                  >
-                    VIEW TX
-                  </a>
-                )}
-              </div>
+                  <td className="px-2 py-3">
+                    {validHash && (
+                      <a
+                        href={`https://sepolia.arbiscan.io/tx/${t.transactionHash}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-cyan-300 hover:underline"
+                      >
+                        VIEW
+                      </a>
+                    )}
+                  </td>
 
-            </div>
-          );
-        })}
-
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
 
       <p className="text-zinc-600">
