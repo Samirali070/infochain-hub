@@ -1,0 +1,151 @@
+"use client";
+   import { useEffect, useState } from "react";
+   import { chainAllows } from "./chain";
+   import { marketInfo, openPosition, usdcBalance } from "./gmx";
+
+export default function TradeTicket({
+  address = "0x71C9...492b",
+  maxLeverage = 5,
+}: {
+  address?: string;
+  maxLeverage?: number;
+}) {
+  const [name, setName] = useState<"BTC" | "ETH">("BTC");
+  const [isLong, setLong] = useState(true);
+  const [margin, setMargin] = useState("5");
+  const [leverage, setLeverage] = useState(2);
+  const [price, setPrice] = useState(0);
+  const [balance, setBalance] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+
+  const max = Math.max(1, Math.min(10, maxLeverage));
+  const lev = Math.min(leverage, max);
+  const usd = Number(margin) || 0;
+  const liq = price * (isLong ? 1 - 0.99 / lev : 1 + 0.99 / lev);
+  const money = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      marketInfo(name)
+        .then((m) => live && setPrice(m.price))
+        .catch(() => live && setPrice(0));
+    setPrice(0);
+    load();
+    const t = setInterval(load, 15000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [name]);
+
+  useEffect(() => {
+    if (address)
+      usdcBalance(address)
+        .then(setBalance)
+        .catch(() => setBalance(null));
+  }, [address, busy]);
+
+  async function open() {
+    setBusy(true);
+    try {
+      setStatus("Checking your on-chain limits...");
+      if (!(await chainAllows(address, usd, lev)))
+        throw new Error("Blocked by your guardrails: over your limit, or trading is stopped.");
+      setStatus("Confirm in MetaMask, then waiting for GMX...");
+      const ok = await openPosition(address, name, isLong, usd, lev);
+      setStatus(ok ? "Position opened (preview sim)." : "Not executed.");
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message.slice(0, 140) : "Order failed.");
+    }
+    setBusy(false);
+  }
+
+  const tab = (on: boolean, color = "bg-zinc-800 text-white") =>
+    `py-2 font-bold tracking-wider border border-zinc-800 ${on ? color : "text-zinc-500"}`;
+
+  return (
+    <div className="min-h-screen bg-[#07090c] p-6 font-mono flex items-start justify-center">
+      <div className="w-full max-w-sm border border-zinc-800 bg-[#0d1015] p-3 space-y-3 text-[10px]">
+        <div className="font-bold tracking-[0.14em] text-zinc-200">
+          INFOCHAIN TRADE // GMX TESTNET
+        </div>
+        <div className="grid grid-cols-2">
+          {(["BTC", "ETH"] as const).map((n) => (
+            <button key={n} disabled={busy} onClick={() => setName(n)} className={tab(name === n)}>
+              {n}/USD
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2">
+          <button
+            disabled={busy}
+            onClick={() => setLong(true)}
+            className={tab(isLong, "bg-emerald-950/60 text-emerald-300")}
+          >
+            LONG
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => setLong(false)}
+            className={tab(!isLong, "bg-red-950/60 text-red-300")}
+          >
+            SHORT
+          </button>
+        </div>
+        <label className="block text-zinc-500">
+          <span className="flex justify-between">
+            <span>MARGIN (USDC.SG)</span>
+            <span>BALANCE {balance === null ? "-" : balance.toFixed(2)}</span>
+          </span>
+          <input
+            type="number"
+            min="1"
+            value={margin}
+            onChange={(e) => setMargin(e.target.value)}
+            className="mt-1 w-full border border-zinc-800 bg-black px-2 py-2 text-sm text-white"
+          />
+        </label>
+        <label className="block text-zinc-500">
+          <span className="flex justify-between">
+            <span>LEVERAGE (YOUR CAP {max}x)</span>
+            <span className="font-bold text-cyan-200">{lev}x</span>
+          </span>
+          <input
+            type="range"
+            min={1}
+            max={max}
+            value={lev}
+            onChange={(e) => setLeverage(Number(e.target.value))}
+            className="w-full accent-cyan-300"
+          />
+        </label>
+        <div className="space-y-1 border-t border-zinc-800 pt-2">
+          {[
+            ["MARK PRICE", price ? money(price) : "..."],
+            ["POSITION SIZE", money(usd * lev)],
+            ["EST. LIQUIDATION", price && lev > 1 ? money(liq) : "-"],
+          ].map(([k, v]) => (
+            <div key={k} className="flex justify-between">
+              <span className="text-zinc-500">{k}</span>
+              <span className="font-bold text-white">{v}</span>
+            </div>
+          ))}
+        </div>
+        <button
+          disabled={busy || !address || !price || usd <= 0}
+          onClick={open}
+          className={`w-full py-2.5 border font-bold tracking-[0.14em] disabled:opacity-40 ${
+            isLong
+              ? "border-emerald-700 bg-emerald-950/50 text-emerald-200"
+              : "border-red-700 bg-red-950/50 text-red-200"
+          }`}
+        >
+          {!address ? "CONNECT WALLET" : `OPEN ${isLong ? "LONG" : "SHORT"} ${name}`}
+        </button>
+        {status && <p className="text-zinc-400 break-words">{status}</p>}
+      </div>
+    </div>
+  );
+}

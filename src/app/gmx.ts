@@ -1,0 +1,134 @@
+import { GmxApiSdk } from "@gmx-io/sdk/v2";
+import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits } from "ethers";
+
+export const sdk = new GmxApiSdk({ chainId: 421614 });
+const ROUTER = "0x3Fb6d5429612588510341eA60AacC282dB264295";
+const VAULT = "0x1b8AC606de71686fd2a1AEDEcb6E0EFba28909a2";
+const SPENDER = "0x72F13a44C8ba16a678CAD549F17bc9e06d2B8bD2";
+const ABI = [
+  "function multicall(bytes[]) payable returns (bytes[])",
+  "function sendWnt(address,uint256) payable",
+  "function sendTokens(address,address,uint256) payable",
+  "function createOrder(((address,address,address,address,address,address,address[]),(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256),uint8,uint8,bool,bool,bool,bytes32,bytes32[])) payable returns (bytes32)",
+];
+const ERC20 = [
+  "function balanceOf(address) view returns (uint256)",
+  "function allowance(address,address) view returns (uint256)",
+  "function approve(address,uint256) returns (bool)",
+];
+const gas = () => ({ maxFeePerGas: parseUnits("0.5", "gwei"), maxPriorityFeePerGas: parseUnits("0.03", "gwei") });
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+export type Position = { indexName: string; marketAddress: string; collateralTokenAddress: string; isLong: boolean; sizeInUsd: bigint | string; markPrice: bigint | string };
+
+async function wallet() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const eth = (window as any).ethereum;
+  if (!eth) throw new Error("Install MetaMask first.");
+  await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x66eee" }] });
+  return new BrowserProvider(eth).getSigner();
+}
+
+export async function marketInfo(name: "BTC" | "ETH") {
+  const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
+  const market = markets.find((m) => m.symbol.startsWith(`${name}/USD`) && m.symbol.includes("USDC.SG"));
+  const usdc = tokens.find((t) => t.symbol === "USDC.SG");
+  const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
+  if (!market || !usdc || !index) throw new Error("Market unavailable.");
+  const c = (await sdk.fetchOhlcv({ symbol: name, timeframe: "1m", limit: 2 })) as unknown as { timestamp: number; close: number }[];
+  const price = Number([...c].sort((a, b) => b.timestamp - a.timestamp)[0].close);
+  return { market: market.marketTokenAddress, usdc, decimals: index.decimals, price };
+}
+
+export async function usdcBalance(user: string) {
+  const { usdc } = await marketInfo("BTC");
+  const signer = await wallet();
+  return Number(await new Contract(usdc.address, ERC20, signer).balanceOf(user)) / 10 ** usdc.decimals;
+}
+
+type Order = { market: string; collateral: string; size: bigint; worst: bigint; type: 2 | 4; isLong: boolean; margin: bigint };
+
+async function send(o: Order) {
+  const signer = await wallet();
+  const from = await signer.getAddress();
+  const router = new Contract(ROUTER, ABI, signer);
+  let fee = parseUnits("0.001", "ether");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const z = ZeroAddress;
+    const order = [
+      [from, z, z, z, o.market, o.collateral, []],
+      [o.size, 0, 0, o.worst, fee, 0, 0, 0],
+      o.type, 0, o.isLong, false, false, ZeroHash, [],
+    ];
+    const calls = [router.interface.encodeFunctionData("sendWnt", [VAULT, fee])];
+    if (o.margin > BigInt(0)) calls.push(router.interface.encodeFunctionData("sendTokens", [o.collateral, VAULT, o.margin]));
+    calls.push(router.interface.encodeFunctionData("createOrder", [order]));
+    try {
+      const tx = await router.multicall(calls, { value: fee, ...gas() });
+      await tx.wait();
+      return;
+    } catch (e) {
+      const data = String((e as { data?: string }).data ?? "");
+      if (!data.startsWith("0x5dac504d")) throw e;
+      fee = (BigInt("0x" + data.slice(10, 74)) * BigInt(13)) / BigInt(10);
+      if (fee > parseUnits("0.01", "ether")) throw new Error("GMX fee too high right now.");
+    }
+  }
+  throw new Error("Could not set the GMX fee.");
+}
+
+async function sizeOf(user: string, market: string, isLong: boolean) {
+  const list = (await sdk.fetchPositionsInfo({ address: user })) as unknown as Position[];
+  return BigInt(list.find((p) => same(p.marketAddress, market) && p.isLong === isLong)?.sizeInUsd ?? 0);
+}
+
+// "Sent" is not "done": watch the position to see whether GMX executed the order.
+async function confirmed(user: string, market: string, isLong: boolean, before: bigint) {
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    if ((await sizeOf(user, market, isLong).catch(() => before)) !== before) return true;
+  }
+  return false;
+}
+
+const worstPrice = (price30: bigint, decimals: number, buying: boolean) =>
+  (price30 * BigInt(buying ? 102 : 98)) / BigInt(100) / BigInt("1" + "0".repeat(decimals));
+
+export async function openPosition(user: string, name: "BTC" | "ETH", isLong: boolean, margin: number, leverage: number) {
+  const m = await marketInfo(name);
+  const signer = await wallet();
+  if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
+  const amount = parseUnits(margin.toFixed(2), m.usdc.decimals);
+  const token = new Contract(m.usdc.address, ERC20, signer);
+  if ((await token.balanceOf(user)) < amount) throw new Error("Not enough USDC.SG in your wallet.");
+  if ((await token.allowance(user, SPENDER)) < amount) await (await token.approve(SPENDER, amount, gas())).wait();
+  const before = await sizeOf(user, m.market, isLong);
+  await send({
+    market: m.market, collateral: m.usdc.address, margin: amount, type: 2, isLong,
+    size: parseUnits((margin * leverage).toFixed(2), 30),
+    worst: worstPrice(parseUnits(m.price.toFixed(2), 30), m.decimals, isLong),
+  });
+  return confirmed(user, m.market, isLong, before);
+}
+
+export async function closePosition(p: Position, user: string) {
+  const signer = await wallet();
+  if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
+  const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
+  const market = markets.find((m) => same(m.marketTokenAddress, p.marketAddress));
+  const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
+  if (!index) throw new Error("Unknown market. Close it on GMX.");
+  const before = BigInt(p.sizeInUsd);
+  await send({
+    market: p.marketAddress, collateral: p.collateralTokenAddress, margin: BigInt(0), type: 4, isLong: p.isLong,
+    size: before, worst: worstPrice(BigInt(p.markPrice), index.decimals, !p.isLong),
+  });
+  return confirmed(user, p.marketAddress, p.isLong, before);
+}
+
+export async function closeAll(user: string) {
+  const list = (await sdk.fetchPositionsInfo({ address: user })) as unknown as Position[];
+  let failed = 0;
+  for (const p of list) if (!(await closePosition(p, user).catch(() => false))) failed++;
+  return { total: list.length, failed };
+}

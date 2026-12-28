@@ -1,5 +1,7 @@
 'use client';
 import GmxPanel from './GmxPanel';
+import TradeTicket from './TradeTicket';
+import { closeAll } from './gmx';
 import { saveChainLimits, setChainKill, readChain, chainAllows } from './chain';
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
@@ -2049,6 +2051,10 @@ export default function App() {
       .then(async () => {
         await refreshChain();
         notify('Stop confirmed on-chain.', 'red');
+        if (mode === 'hard' && walletAddress) {
+          const r = await closeAll(walletAddress);
+          notify(r.failed ? `${r.failed} of ${r.total} GMX position(s) did NOT close.` : `Closed ${r.total} GMX position(s).`, r.failed ? 'red' : 'emerald');
+        }
       })
       .catch(() => notify('WARNING: stop NOT saved on-chain.', 'red'))
       .finally(() => setChainPending(false));
