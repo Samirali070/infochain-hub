@@ -3,28 +3,42 @@ import { useEffect, useState } from "react";
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 
 const sdk = new GmxApiSdk({ chainId: 421614 });
-const show = (v: unknown) =>
-  JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x), 2);
+
+type Raw = bigint | string | number | undefined;
+type Pos = {
+  indexName: string; isLong: boolean; sizeInUsd: Raw; collateralUsd: Raw;
+  leverage: Raw; pnlAfterFees: Raw; pnlAfterFeesPercentage: Raw;
+  entryPrice: Raw; markPrice: Raw; liquidationPrice: Raw;
+};
+
+const num = (v: Raw) => Number(v ?? 0) / 1e30;
+const usd = (v: Raw) =>
+  v === undefined ? "-" : `$${num(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
 export default function GmxPanel({ address }: { address: string }) {
-  const [price, setPrice] = useState("loading...");
-  const [positions, setPositions] = useState("Connect your wallet.");
+  const [price, setPrice] = useState("...");
+  const [positions, setPositions] = useState<Pos[]>([]);
+  const [note, setNote] = useState("Loading...");
 
   useEffect(() => {
     async function load() {
       try {
-        const candles = (await sdk.fetchOhlcv({ symbol: "ETH", timeframe: "1m", limit: 2 })) as unknown as { timestamp: number; close: number }[];
-        const last = [...candles].sort((a, b) => b.timestamp - a.timestamp)[0];
-        setPrice(last ? `$${Number(last.close).toFixed(2)}` : "no data");
+        const c = (await sdk.fetchOhlcv({ symbol: "ETH", timeframe: "1m", limit: 2 })) as unknown as { timestamp: number; close: number }[];
+        const last = [...c].sort((a, b) => b.timestamp - a.timestamp)[0];
+        setPrice(last ? `$${Number(last.close).toFixed(2)}` : "-");
       } catch {
-        setPrice("could not load");
+        setPrice("-");
       }
-      if (!address) return setPositions("Connect your wallet.");
+      if (!address) {
+        setPositions([]);
+        return setNote("Connect your wallet.");
+      }
       try {
-        const list = await sdk.fetchPositionsInfo({ address });
-        setPositions(list.length ? show(list) : "No open positions.");
+        const list = (await sdk.fetchPositionsInfo({ address })) as unknown as Pos[];
+        setPositions(list);
+        setNote(list.length ? "" : "No open positions.");
       } catch {
-        setPositions("Could not load positions.");
+        setNote("Could not update positions.");
       }
     }
     load();
@@ -33,9 +47,45 @@ export default function GmxPanel({ address }: { address: string }) {
   }, [address]);
 
   return (
-    <div className="border border-zinc-800 bg-zinc-950 p-4 space-y-2 text-[10px] text-zinc-300">
-      <div className="font-bold tracking-wider text-cyan-200">GMX TESTNET // ETH {price}</div>
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{positions}</pre>
+    <div className="border border-zinc-800 bg-[#0c0f13] p-4 space-y-3 text-[10px]">
+      <div className="flex justify-between font-bold tracking-[0.14em]">
+        <span className="text-zinc-200">GMX POSITIONS // TESTNET</span>
+        <span className="text-cyan-200">ETH {price}</span>
+      </div>
+      {note && <p className="text-zinc-500">{note}</p>}
+      {positions.map((p, i) => {
+        const up = num(p.pnlAfterFees) >= 0;
+        const rows = [
+          ["SIZE", usd(p.sizeInUsd)],
+          ["COLLATERAL", usd(p.collateralUsd)],
+          ["ENTRY", usd(p.entryPrice)],
+          ["MARK", usd(p.markPrice)],
+        ];
+        return (
+          <div key={i} className="border border-zinc-800 p-3 space-y-2">
+            <div className="flex justify-between text-[11px] font-bold">
+              <span className={p.isLong ? "text-emerald-300" : "text-red-300"}>
+                {p.isLong ? "LONG" : "SHORT"} {p.indexName} · {(Number(p.leverage ?? 0) / 10000).toFixed(1)}x
+              </span>
+              <span className={up ? "text-emerald-300" : "text-red-300"}>
+                {up ? "+" : ""}{usd(p.pnlAfterFees)} ({(Number(p.pnlAfterFeesPercentage ?? 0) / 100).toFixed(2)}%)
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {rows.map(([label, value]) => (
+                <div key={label}>
+                  <div className="text-zinc-500">{label}</div>
+                  <div className="font-bold text-white">{value}</div>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-between border-t border-zinc-800 pt-2">
+              <span className="text-zinc-500">LIQUIDATION PRICE</span>
+              <span className="font-bold text-amber-300">{usd(p.liquidationPrice)}</span>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
