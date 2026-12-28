@@ -64,7 +64,7 @@ export async function usdcBalance(user: string) {
   return Number(await new Contract(usdc.address, ERC20, signer).balanceOf(user)) / 10 ** usdc.decimals;
 }
 
-type Order = { market: string; collateral: string; size: bigint; worst: bigint; type: 2 | 4; isLong: boolean; margin: bigint };
+type Order = { market: string; collateral: string; size: bigint; worst: bigint; trigger?: bigint; type: 2 | 4 | 6; isLong: boolean; margin: bigint };
 
 async function send(o: Order) {
   const signer = await wallet();
@@ -75,7 +75,7 @@ async function send(o: Order) {
     const z = ZeroAddress;
     const order = [
       [from, z, z, z, o.market, o.collateral, []],
-      [o.size, 0, 0, o.worst, fee, 0, 0, 0],
+      [o.size, 0, o.trigger ?? 0, o.worst, fee, 0, 0, 0],
       o.type, 0, o.isLong, false, false, ZeroHash, [],
     ];
     const calls = [router.interface.encodeFunctionData("sendWnt", [VAULT, fee])];
@@ -112,7 +112,7 @@ async function confirmed(user: string, market: string, isLong: boolean, before: 
 const worstPrice = (price30: bigint, decimals: number, buying: boolean) =>
   (price30 * BigInt(buying ? 102 : 98)) / BigInt(100) / BigInt("1" + "0".repeat(decimals));
 
-export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", isLong: boolean, margin: number, leverage: number) {
+export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", isLong: boolean, margin: number, leverage: number, stopLoss?: number) {
   const m = await marketInfo(name);
   const signer = await wallet();
   if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
@@ -121,12 +121,22 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
   if ((await token.balanceOf(user)) < amount) throw new Error("Not enough USDC.SG in your wallet.");
   if ((await token.allowance(user, SPENDER)) < amount) await (await token.approve(SPENDER, amount, gas())).wait();
   const before = await sizeOf(user, m.market, isLong);
+  const size = parseUnits((margin * leverage).toFixed(2), 30);
   await send({
     market: m.market, collateral: m.usdc.address, margin: amount, type: 2, isLong,
-    size: parseUnits((margin * leverage).toFixed(2), 30),
+    size,
     worst: worstPrice(parseUnits(m.price.toFixed(2), 30), m.decimals, isLong),
   });
-  return confirmed(user, m.market, isLong, before);
+  const ok = await confirmed(user, m.market, isLong, before);
+  if (ok && stopLoss && stopLoss > 0) {
+    const trigger30 = parseUnits(stopLoss.toFixed(2), 30);
+    const scale = BigInt("1" + "0".repeat(m.decimals));
+    await send({
+      market: m.market, collateral: m.usdc.address, margin: BigInt(0), type: 6, isLong,
+      size, trigger: trigger30 / scale, worst: worstPrice(trigger30, m.decimals, !isLong),
+    });
+  }
+  return ok;
 }
 
 export async function closePosition(p: Position, user: string) {

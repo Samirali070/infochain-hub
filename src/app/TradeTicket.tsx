@@ -16,6 +16,7 @@ export default function TradeTicket({
   const [isLong, setLong] = useState(true);
   const [margin, setMargin] = useState("5");
   const [leverage, setLeverage] = useState(2);
+  const [stopLoss, setStopLoss] = useState("");
   const [price, setPrice] = useState(0);
   const [minColFactor, setMinColFactor] = useState(0.005);
   const [balance, setBalance] = useState<number | null>(null);
@@ -58,8 +59,14 @@ export default function TradeTicket({
       setStatus("Checking your on-chain limits...");
       if (!(await chainAllows(address, usd, lev)))
         throw new Error("Blocked by your guardrails: over your limit, or trading is stopped.");
-      setStatus("Confirm in MetaMask, then waiting for GMX...");
-      const ok = await openPosition(address, name, isLong, usd, lev);
+      const slNum = stopLoss.trim() ? Number(stopLoss) : undefined;
+      if (slNum !== undefined) {
+        if (!Number.isFinite(slNum) || slNum <= 0) throw new Error("Invalid Stop Loss price.");
+        if (isLong && price > 0 && slNum >= price) throw new Error("LONG Stop Loss must be below mark price.");
+        if (!isLong && price > 0 && slNum <= price) throw new Error("SHORT Stop Loss must be above mark price.");
+      }
+      setStatus(slNum ? "Confirm position (and SL) in MetaMask..." : "Confirm in MetaMask, then waiting for GMX...");
+      const ok = await openPosition(address, name, isLong, usd, lev, slNum);
       setStatus(ok ? "Position opened (preview sim)." : "Not executed.");
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e ?? "");
@@ -127,6 +134,21 @@ export default function TradeTicket({
             value={lev}
             onChange={(e) => setLeverage(Number(e.target.value))}
             className="w-full accent-cyan-300"
+          />
+        </label>
+        <label className="block text-zinc-500">
+          <span className="flex justify-between">
+            <span>STOP LOSS (OPTIONAL, USD)</span>
+            <span className="text-zinc-600">{isLong ? "< mark" : "> mark"}</span>
+          </span>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            placeholder={price ? (isLong ? (price * 0.95).toFixed(2) : (price * 1.05).toFixed(2)) : "Optional"}
+            value={stopLoss}
+            onChange={(e) => setStopLoss(e.target.value)}
+            className="mt-1 w-full border border-zinc-800 bg-black px-2 py-1.5 text-sm text-white"
           />
         </label>
         <div className="space-y-1 border-t border-zinc-800 pt-2">
