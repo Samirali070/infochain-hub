@@ -1,4 +1,5 @@
 "use client";
+import Orders from "./Orders";
 import CloseButton from "./CloseButton";
 import { setPositionTrigger, type Position } from "./gmx";
 import { useEffect, useState } from "react";
@@ -160,6 +161,7 @@ export default function GmxPanel({ address }: { address: string }) {
           </div>
         );
       })}
+      <Orders address={address} />
     </div>
   );
 }

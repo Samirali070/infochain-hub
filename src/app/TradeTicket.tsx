@@ -77,7 +77,7 @@ export default function TradeTicket({
       const limNum = limitPrice.trim() ? Number(limitPrice) : undefined;
       if (limNum !== undefined && (!Number.isFinite(limNum) || limNum <= 0)) throw new Error("Invalid Limit price.");
       const ok = await openPosition(address, name, isLong, usd, lev, slNum, tpNum, limNum);
-      setStatus(ok ? "Position opened (preview sim)." : "Not executed.");
+      setStatus(ok ? (limNum ? "Limit order placed. See open orders below." : "Position opened.") : "Not executed.");
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e ?? "");
       const code = (e as { code?: number | string })?.code;
