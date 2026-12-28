@@ -39,7 +39,7 @@ export async function marketInfo(name: "BTC" | "ETH" | "LINK") {
     const rows = (await res.json()) as { tokenSymbol?: string; minPrice?: string }[];
     const match = rows.find((r) => String(r.tokenSymbol || "").toUpperCase() === name);
     const fallbackPrice = match?.minPrice ? Number(match.minPrice) / Math.pow(10, 30 - 18) : 0;
-    return { market: "", usdc: usdc || { address: "", decimals: 6 }, decimals: 18, price: fallbackPrice };
+    return { market: "", usdc: usdc || { address: "", decimals: 6 }, decimals: 18, price: fallbackPrice, minCollateralFactor: 0.005, minPositionSizeUsd: 1, minCollateralUsd: 1 };
   }
   let price = 0;
   try {
@@ -51,7 +51,11 @@ export async function marketInfo(name: "BTC" | "ETH" | "LINK") {
     const match = rows.find((r) => String(r.tokenSymbol || "").toUpperCase() === name);
     if (match?.minPrice) price = Number(match.minPrice) / Math.pow(10, 30 - index.decimals);
   }
-  return { market: market.marketTokenAddress, usdc, decimals: index.decimals, price };
+  const tier = market.leverageTiers?.[0];
+  const minCollateralFactor = tier?.minCollateralFactor ? Number(tier.minCollateralFactor) / 1e30 : 0.005;
+  const minPositionSizeUsd = market.minPositionSizeUsd ? Number(market.minPositionSizeUsd) / 1e30 : 0;
+  const minCollateralUsd = market.minCollateralUsd ? Number(market.minCollateralUsd) / 1e30 : 0;
+  return { market: market.marketTokenAddress, usdc, decimals: index.decimals, price, minCollateralFactor, minPositionSizeUsd, minCollateralUsd };
 }
 
 export async function usdcBalance(user: string) {

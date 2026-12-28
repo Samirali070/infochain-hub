@@ -17,6 +17,7 @@ export default function TradeTicket({
   const [margin, setMargin] = useState("5");
   const [leverage, setLeverage] = useState(2);
   const [price, setPrice] = useState(0);
+  const [minColFactor, setMinColFactor] = useState(0.005);
   const [balance, setBalance] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -24,7 +25,9 @@ export default function TradeTicket({
   const max = Math.max(1, Math.min(10, maxLeverage));
   const lev = Math.min(leverage, max);
   const usd = Number(margin) || 0;
-  const liq = price * (isLong ? 1 - 0.99 / lev : 1 + 0.99 / lev);
+  const sizeUsd = usd * lev;
+  const maintRatio = Math.max(minColFactor, 0.005);
+  const liq = price * (isLong ? 1 - (1 / lev) + maintRatio : 1 + (1 / lev) - maintRatio);
   const money = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
   useEffect(() => {
@@ -129,8 +132,13 @@ export default function TradeTicket({
         <div className="space-y-1 border-t border-zinc-800 pt-2">
           {[
             ["MARK PRICE", price ? money(price) : "..."],
-            ["POSITION SIZE", money(usd * lev)],
-            ["EST. LIQUIDATION", price && lev > 1 ? money(liq) : "-"],
+            ["COLLATERAL", money(usd)],
+            ["POSITION SIZE", money(sizeUsd)],
+            ["LEVERAGE", `${lev}x`],
+            ["POSITION FEE", "N/A (via SDK)"],
+            ["EST. EXECUTION FEE", "~0.001 ETH (cap)"],
+            ["PRICE IMPACT", "N/A (via SDK)"],
+            ["EST. LIQUIDATION*", price && lev > 1 ? money(liq) : "-"],
           ].map(([k, v]) => (
             <div key={k} className="flex justify-between">
               <span className="text-zinc-500">{k}</span>
