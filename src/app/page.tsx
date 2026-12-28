@@ -2951,13 +2951,9 @@ export default function App() {
                 </div>
               </div>
                 <TradingViewChart
-          key={`${tradeChartSymbol || 'default'}-${chartInterval}`}
-          symbol={
-            tradeChartSymbol
-              ? `BINANCE:${String(tradeChartSymbol).toUpperCase()}USDT`
-              : activeChartSymbol
-          }
-        />
+                  key={tradeChartSymbol || "BTC"}
+                  symbol={`BINANCE:${String(tradeChartSymbol || "BTC").toUpperCase()}USDT`}
+                />
               </div>
               <div className="border border-zinc-800 bg-[#0d1015]">
                 <div className="flex border-b border-zinc-800 text-[10px] tracking-[0.14em]">

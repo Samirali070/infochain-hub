@@ -6,9 +6,11 @@
 export default function TradeTicket({
   address = "0x71C9...492b",
   maxLeverage = 5,
+  onMarketChange,
 }: {
   address?: string;
   maxLeverage?: number;
+  onMarketChange?: (symbol: string) => void;
 }) {
   const [name, setName] = useState<"BTC" | "ETH" | "LINK">("BTC");
   const [isLong, setLong] = useState(true);
