@@ -44,7 +44,8 @@ export default function Portfolio({ address }: { address: string }) {
       const message = `InfoChain login on ${location.host}\nAddress: ${user.toLowerCase()}\nTime: ${time}`;
       const signature = await eth.request({ method: "personal_sign", params: [hexlify(toUtf8Bytes(message)), user] });
       const r = await fetch("/api/login", { method: "POST", body: JSON.stringify({ address: user, time, signature }) });
-      setMsg(r.ok ? "Logged in." : (await r.json()).error);
+      const body = await r.json();
+      setMsg(!r.ok ? body.error : body.logged === "ok" ? "Logged in." : `Logged in, but not saved: ${body.logged}`);
       loadLogs();
     } catch {
       setMsg("Login cancelled.");
