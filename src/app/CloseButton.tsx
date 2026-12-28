@@ -1,4 +1,5 @@
 "use client";
+import { GmxApiSdk } from "@gmx-io/sdk/v2";
 import { useState } from "react";
 import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits, formatEther } from "ethers";
 
@@ -20,7 +21,12 @@ async function close(p: Pos, address: string) {
   if (from.toLowerCase() !== address.toLowerCase()) throw new Error("Wrong wallet account selected.");
 
   // Accept at most 2% worse than the current price (contract format for ETH).
-  const worst = (BigInt(p.markPrice) * BigInt(p.isLong ? 98 : 102)) / BigInt(100) / BigInt("1000000000000000000");
+  const sdk = new GmxApiSdk({ chainId: 421614 });
+  const same = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
+  const market = (await sdk.fetchMarkets()).find((m) => same(m.marketTokenAddress, p.marketAddress));
+  const index = (await sdk.fetchTokens()).find((t) => market && same(t.address, market.indexTokenAddress));
+  if (!index) throw new Error("Unknown market. Close it on GMX instead.");
+  const worst = (BigInt(p.markPrice) * BigInt(p.isLong ? 98 : 102)) / BigInt(100) / BigInt("1" + "0".repeat(index.decimals));
   const zero = ZeroAddress;
   const router = new Contract(ROUTER, ABI, signer);
   let fee = parseUnits("0.001", "ether");
