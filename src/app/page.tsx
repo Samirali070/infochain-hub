@@ -994,6 +994,8 @@ export default function App() {
   const persisted = useMemo(() => loadPersistedState(), []);
 
   // Navigation & Language
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
   const [view, setView] = useState('landing'); // 'landing' | 'terminal'
   const [activeTab, setActiveTab] = useState('hub'); // 'hub' | 'create' | 'agents' | 'guardrails' | 'audit' | 'ship'
   const [lang, setLang] = useState('en');
@@ -2511,6 +2513,7 @@ export default function App() {
   // ============================================================================
   // SCREEN 1: MONOCHROME SKYLINE LANDING PAGE
   // ============================================================================
+  if (!mounted) return <div className="min-h-screen bg-[#090b0f]" />;
   if (view === 'landing') {
     const previewTradeValue =
       commandMode === 'perp'
