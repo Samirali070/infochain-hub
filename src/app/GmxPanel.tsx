@@ -1,5 +1,6 @@
 "use client";
 import CloseButton from "./CloseButton";
+import { setPositionTrigger, type Position } from "./gmx";
 import { useEffect, useState } from "react";
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 
@@ -83,6 +84,73 @@ export default function GmxPanel({ address }: { address: string }) {
             <div className="flex justify-between border-t border-zinc-800 pt-2">
               <span className="text-zinc-500">LIQUIDATION PRICE</span>
               <span className="font-bold text-amber-300">{usd(p.liquidationPrice)}</span>
+            </div>
+            <div className="border-t border-zinc-800 pt-2 space-y-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="flex gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder="SL $"
+                    value={slDraft[`${p.marketAddress}-${p.isLong}`] || ""}
+                    onChange={(e) => setSlDraft((prev) => ({ ...prev, [`${p.marketAddress}-${p.isLong}`]: e.target.value }))}
+                    className="w-full min-w-0 border border-zinc-800 bg-black px-1.5 py-1 text-[10px] text-white"
+                  />
+                  <button
+                    disabled={orderBusy[`${p.marketAddress}-${p.isLong}-SL`]}
+                    onClick={async () => {
+                      const key = `${p.marketAddress}-${p.isLong}`;
+                      const val = Number(slDraft[key]);
+                      if (!val || val <= 0) return;
+                      setOrderBusy((prev) => ({ ...prev, [`${key}-SL`]: true }));
+                      try {
+                        await setPositionTrigger(p as unknown as Position, address, "SL", val);
+                        setOrderMsg((prev) => ({ ...prev, [key]: `SL set @ $${val}` }));
+                      } catch (err) {
+                        setOrderMsg((prev) => ({ ...prev, [key]: err instanceof Error ? err.message.slice(0, 80) : "SL failed." }));
+                      }
+                      setOrderBusy((prev) => ({ ...prev, [`${key}-SL`]: false }));
+                    }}
+                    className="px-2 py-1 border border-red-800/80 bg-red-950/40 text-red-200 text-[9px] font-bold disabled:opacity-40 whitespace-nowrap"
+                  >
+                    SL
+                  </button>
+                </div>
+                <div className="flex gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder="TP $"
+                    value={tpDraft[`${p.marketAddress}-${p.isLong}`] || ""}
+                    onChange={(e) => setTpDraft((prev) => ({ ...prev, [`${p.marketAddress}-${p.isLong}`]: e.target.value }))}
+                    className="w-full min-w-0 border border-zinc-800 bg-black px-1.5 py-1 text-[10px] text-white"
+                  />
+                  <button
+                    disabled={orderBusy[`${p.marketAddress}-${p.isLong}-TP`]}
+                    onClick={async () => {
+                      const key = `${p.marketAddress}-${p.isLong}`;
+                      const val = Number(tpDraft[key]);
+                      if (!val || val <= 0) return;
+                      setOrderBusy((prev) => ({ ...prev, [`${key}-TP`]: true }));
+                      try {
+                        await setPositionTrigger(p as unknown as Position, address, "TP", val);
+                        setOrderMsg((prev) => ({ ...prev, [key]: `TP set @ $${val}` }));
+                      } catch (err) {
+                        setOrderMsg((prev) => ({ ...prev, [key]: err instanceof Error ? err.message.slice(0, 80) : "TP failed." }));
+                      }
+                      setOrderBusy((prev) => ({ ...prev, [`${key}-TP`]: false }));
+                    }}
+                    className="px-2 py-1 border border-emerald-800/80 bg-emerald-950/40 text-emerald-200 text-[9px] font-bold disabled:opacity-40 whitespace-nowrap"
+                  >
+                    TP
+                  </button>
+                </div>
+              </div>
+              {orderMsg[`${p.marketAddress}-${p.isLong}`] && (
+                <p className="text-[9px] text-zinc-400">{orderMsg[`${p.marketAddress}-${p.isLong}`]}</p>
+              )}
             </div>
             <CloseButton position={p} address={address} />
           </div>

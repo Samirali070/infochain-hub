@@ -175,3 +175,36 @@ export async function closeAll(user: string) {
   for (const p of list) if (!(await closePosition(p, user).catch(() => false))) failed++;
   return { total: list.length, failed };
 }
+
+
+export async function setPositionTrigger(
+  p: Position,
+  user: string,
+  kind: "SL" | "TP",
+  triggerPrice: number
+) {
+  if (!Number.isFinite(triggerPrice) || triggerPrice <= 0) {
+    throw new Error(`Invalid ${kind} trigger price.`);
+  }
+  const signer = await wallet();
+  if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
+  const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
+  const market = markets.find((m) => same(m.marketTokenAddress, p.marketAddress));
+  const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
+  if (!index) throw new Error("Unknown market.");
+
+  const size = BigInt(p.sizeInUsd);
+  const trigger30 = parseUnits(triggerPrice.toFixed(2), 30);
+  const scale = BigInt("1" + "0".repeat(index.decimals));
+  await send({
+    market: p.marketAddress,
+    collateral: p.collateralTokenAddress,
+    margin: BigInt(0),
+    type: kind === "SL" ? 6 : 5,
+    isLong: p.isLong,
+    size,
+    trigger: trigger30 / scale,
+    worst: worstPrice(trigger30, index.decimals, !p.isLong),
+  });
+  return true;
+}
