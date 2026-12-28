@@ -17,6 +17,8 @@ export default function TradeTicket({
   const [margin, setMargin] = useState("5");
   const [leverage, setLeverage] = useState(2);
   const [stopLoss, setStopLoss] = useState("");
+  const [takeProfit, setTakeProfit] = useState("");
+  const [limitPrice, setLimitPrice] = useState("");
   const [price, setPrice] = useState(0);
   const [minColFactor, setMinColFactor] = useState(0.005);
   const [balance, setBalance] = useState<number | null>(null);
@@ -66,7 +68,15 @@ export default function TradeTicket({
         if (!isLong && price > 0 && slNum <= price) throw new Error("SHORT Stop Loss must be above mark price.");
       }
       setStatus(slNum ? "Confirm position (and SL) in MetaMask..." : "Confirm in MetaMask, then waiting for GMX...");
-      const ok = await openPosition(address, name, isLong, usd, lev, slNum);
+      const tpNum = takeProfit.trim() ? Number(takeProfit) : undefined;
+      if (tpNum !== undefined) {
+        if (!Number.isFinite(tpNum) || tpNum <= 0) throw new Error("Invalid Take Profit price.");
+        if (isLong && price > 0 && tpNum <= price) throw new Error("LONG Take Profit must be above mark price.");
+        if (!isLong && price > 0 && tpNum >= price) throw new Error("SHORT Take Profit must be below mark price.");
+      }
+      const limNum = limitPrice.trim() ? Number(limitPrice) : undefined;
+      if (limNum !== undefined && (!Number.isFinite(limNum) || limNum <= 0)) throw new Error("Invalid Limit price.");
+      const ok = await openPosition(address, name, isLong, usd, lev, slNum, tpNum, limNum);
       setStatus(ok ? "Position opened (preview sim)." : "Not executed.");
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e ?? "");
@@ -148,6 +158,36 @@ export default function TradeTicket({
             placeholder={price ? (isLong ? (price * 0.95).toFixed(2) : (price * 1.05).toFixed(2)) : "Optional"}
             value={stopLoss}
             onChange={(e) => setStopLoss(e.target.value)}
+            className="mt-1 w-full border border-zinc-800 bg-black px-2 py-1.5 text-sm text-white"
+          />
+        </label>
+                <label className="block text-zinc-500">
+          <span className="flex justify-between">
+            <span>TAKE PROFIT (OPTIONAL, USD)</span>
+            <span className="text-zinc-600">{isLong ? "> mark" : "< mark"}</span>
+          </span>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            placeholder={price ? (isLong ? (price * 1.1).toFixed(2) : (price * 0.9).toFixed(2)) : "Optional"}
+            value={takeProfit}
+            onChange={(e) => setTakeProfit(e.target.value)}
+            className="mt-1 w-full border border-zinc-800 bg-black px-2 py-1.5 text-sm text-white"
+          />
+        </label>
+        <label className="block text-zinc-500">
+          <span className="flex justify-between">
+            <span>LIMIT ENTRY (OPTIONAL, USD)</span>
+            <span className="text-zinc-600">blank = market</span>
+          </span>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            placeholder={price ? price.toFixed(2) : "Market"}
+            value={limitPrice}
+            onChange={(e) => setLimitPrice(e.target.value)}
             className="mt-1 w-full border border-zinc-800 bg-black px-2 py-1.5 text-sm text-white"
           />
         </label>

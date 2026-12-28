@@ -6,6 +6,7 @@ export default function CloseButton({ position, address }: { position: unknown; 
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [pct, setPct] = useState(1);
 
   async function onClick() {
     if (!armed) return setArmed(true);
@@ -13,7 +14,7 @@ export default function CloseButton({ position, address }: { position: unknown; 
     setBusy(true);
     setStatus("Confirm in MetaMask, then waiting for GMX...");
     try {
-      const ok = await closePosition(position as Position, address);
+      const ok = await closePosition(position as Position, address, pct);
       setStatus(ok ? "Closed." : "Not executed. Check GMX Trades for the reason before retrying.");
     } catch (e) {
       setStatus(e instanceof Error ? e.message.slice(0, 120) : "Close failed.");
