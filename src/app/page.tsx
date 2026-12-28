@@ -1,5 +1,6 @@
 'use client';
 import GmxPanel from './GmxPanel';
+import TradeHistory from './TradeHistory';
 import TradeTicket from './TradeTicket';
 import { closeAll } from './gmx';
 import { saveChainLimits, setChainKill, readChain, chainAllows } from './chain';
@@ -3487,6 +3488,7 @@ export default function App() {
                 </div>
               )}
               <GmxPanel address={walletConnected ? walletAddress : ""} />
+              <TradeHistory key={walletAddress} address={walletConnected ? walletAddress : ""} />
               {/* Dual-Mode Kill Switch */}
               <div className="border border-red-900/70 bg-[#120b0d] p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
