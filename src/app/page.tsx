@@ -1,5 +1,5 @@
 'use client';
-import { saveChainLimits, setChainKill } from './chain';
+import { saveChainLimits, setChainKill, readChain, chainAllows } from './chain';
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 
@@ -1122,6 +1122,55 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  // On-chain truth: what the contract has actually saved
+  const [chainState, setChainState] = useState(null);
+  const [chainPending, setChainPending] = useState(false);
+  const refreshChain = useCallback(async (syncSliders = false) => {
+    if (!walletAddress) {
+      setChainState(null);
+      return;
+    }
+    try {
+      const next = await readChain(walletAddress);
+      setChainState(next);
+      setKillSwitchRevoked(next.killed);
+      if (syncSliders && next.maxTrade > 0) {
+        setMaxTradeCap(next.maxTrade);
+        setMaxLeverageCap(next.maxLev);
+      }
+    } catch {
+      setChainState(null);
+      notify('Could not read your contract.', 'red');
+    }
+  }, [walletAddress, notify]);
+
+  useEffect(() => {
+    refreshChain(true);
+  }, [refreshChain]);
+
+  // Reconnect silently on reload if the wallet already approved this site
+  useEffect(() => {
+    if (!window.ethereum) return;
+    (async () => {
+      try {
+        const [addr] = await window.ethereum.request({ method: 'eth_accounts' });
+        if (!addr) return;
+        setWalletChainId(await window.ethereum.request({ method: 'eth_chainId' }));
+        setWalletAddress(addr);
+        setWalletMode('injected');
+        setWalletConnected(true);
+      } catch {
+        // stay disconnected
+      }
+    })();
+  }, []);
+
+  const chainLabel = chainPending
+    ? 'WAITING FOR CONFIRMATION...'
+    : chainState
+    ? `ON-CHAIN: ${chainState.killed ? 'STOPPED' : 'NOT STOPPED'} · MAX $${chainState.maxTrade} · ${chainState.maxLev}x`
+    : 'ON-CHAIN: connect wallet to read';
+
   // Derived active agent, mode, and prompt instructions
   const activeAgent = useMemo(
     () =>
@@ -1994,9 +2043,14 @@ export default function App() {
   };
 
   const handleKillSwitch = (mode = 'soft') => {
+    setChainPending(true);
     setChainKill(true)
-      .then(() => notify('Stop confirmed on-chain.', 'red'))
-      .catch(() => notify('WARNING: on-chain stop FAILED.', 'red'));
+      .then(async () => {
+        await refreshChain();
+        notify('Stop confirmed on-chain.', 'red');
+      })
+      .catch(() => notify('WARNING: stop NOT saved on-chain.', 'red'))
+      .finally(() => setChainPending(false));
     setKillSwitchRevoked(true);
     setConfirmModalOpen(false);
     const closedCount = openPositions.length;
@@ -2037,11 +2091,15 @@ export default function App() {
   };
 
   const handleReauthorizeKeys = async () => {
+    setChainPending(true);
     try {
       await setChainKill(false);
+      await refreshChain();
     } catch {
       notify('Still stopped: not confirmed on-chain.', 'red');
       return;
+    } finally {
+      setChainPending(false);
     }
     setKillSwitchRevoked(false);
     notify('Re-authorized ERC-4337 session keys with active guardrails.', 'emerald');
@@ -2161,6 +2219,23 @@ export default function App() {
     ]);
   };
 
+  const contractSaysYes = async () => {
+    if (!walletConnected) {
+      notify('Connect your wallet first.', 'red');
+      return false;
+    }
+    const perp = commandMode === 'perp';
+    const usd = perp ? effectiveIntent.collateral_usdc : effectiveIntent.params?.amount_usd;
+    try {
+      const ok = await chainAllows(walletAddress, usd || 0, perp ? effectiveIntent.leverage || 1 : 1);
+      if (!ok) notify('Your contract says NO. Check saved limits and kill switch.', 'red');
+      return ok;
+    } catch {
+      notify('Could not check the contract. Nothing was executed.', 'red');
+      return false;
+    }
+  };
+
   const handleSignAndExecute = async () => {
     if (!walletConnected || !window.ethereum) {
       setConfirmModalOpen(false);
@@ -2169,6 +2244,10 @@ export default function App() {
     }
     const message = `InfoChain test order (no funds move)\n${JSON.stringify(effectiveIntent)}\n${new Date().toISOString()}`;
     const hex = '0x' + Array.from(new TextEncoder().encode(message), (b) => b.toString(16).padStart(2, '0')).join('');
+    if (!(await contractSaysYes())) {
+      setConfirmModalOpen(false);
+      return;
+    }
     try {
       await window.ethereum.request({ method: 'personal_sign', params: [hex, walletAddress] });
       performExecution();
@@ -2187,7 +2266,7 @@ export default function App() {
     if (executionMode === 'ask') {
       setConfirmModalOpen(true);
     } else {
-      performExecution();
+      contractSaysYes().then((ok) => ok && performExecution());
     }
   };
 
@@ -2250,6 +2329,7 @@ export default function App() {
     setCustomTemplates([]);
     setLlmIntentOverride(null);
     setKillSwitchRevoked(false);
+    refreshChain(true);
     setOpenPositions(INITIAL_POSITIONS);
     setConfirmModalOpen(false);
     try {
@@ -2810,8 +2890,9 @@ export default function App() {
       {killSwitchRevoked && (
         <div className="w-full border-b border-red-800/80 bg-red-950/40 px-4 md:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-red-200">
           <span>
-            KILL SWITCH ENGAGED — All ERC-4337 session keys are revoked. No agent intents can
-            execute.
+            {chainState?.killed
+              ? 'KILL SWITCH ENGAGED (confirmed on-chain).'
+              : 'SITE STOPPED. Not confirmed on-chain yet.'}
           </span>
           <button
             onClick={handleReauthorizeKeys}
@@ -3458,16 +3539,21 @@ export default function App() {
                   onClick={async () => {
                     try {
                       notify('Confirm in MetaMask...', 'emerald');
+                      setChainPending(true);
                       await saveChainLimits(maxTradeCap, maxLeverageCap);
+                      await refreshChain(true);
                       notify('Limits saved on-chain.', 'emerald');
                     } catch {
                       notify('Limits were not saved.', 'red');
+                    } finally {
+                      setChainPending(false);
                     }
                   }}
                   className="w-full py-2 border border-cyan-700 bg-cyan-950/40 text-[10px] font-bold text-cyan-200"
                 >
                   SAVE LIMITS ON-CHAIN
                 </button>
+                <div className="text-[10px] text-zinc-400">{chainLabel}</div>
 
                 {/* Max Slippage Cap */}
                 <div className="space-y-0">

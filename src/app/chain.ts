@@ -1,4 +1,4 @@
-import { BrowserProvider, Contract, parseUnits } from "ethers";
+import { BrowserProvider, Contract, JsonRpcProvider, parseUnits } from "ethers";
 
 const ADDRESS = "0x1969eDF8B47506D91f6733E8f3d7DE9c19272d05";
 const ABI = ["function setLimits(uint256,uint8)", "function setKill(bool)"];
@@ -21,4 +21,19 @@ export async function saveChainLimits(usd: number, leverage: number) {
 export async function setChainKill(killed: boolean) {
   const c = await contract();
   await (await c.setKill(killed, fees())).wait();
+}
+
+const READ_ABI = [
+  "function limits(address) view returns (uint256 maxTradeUsd, uint8 maxLeverage, bool killed)",
+  "function isAllowed(address,uint256,uint8) view returns (bool)",
+];
+const reader = () => new Contract(ADDRESS, READ_ABI, new JsonRpcProvider("https://sepolia-rollup.arbitrum.io/rpc"));
+
+export async function readChain(user: string) {
+  const l = await reader().limits(user);
+  return { maxTrade: Number(l.maxTradeUsd), maxLev: Number(l.maxLeverage), killed: Boolean(l.killed) };
+}
+
+export async function chainAllows(user: string, usd: number, leverage: number): Promise<boolean> {
+  return reader().isAllowed(user, BigInt(Math.ceil(usd)), Math.min(255, Math.ceil(leverage)));
 }
