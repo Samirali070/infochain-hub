@@ -978,12 +978,12 @@ function TradingViewChart({ symbol }) {
     script.async = true;
     script.innerHTML = JSON.stringify({
       autosize: true, symbol, interval: '60', timezone: 'Europe/Copenhagen',
-      theme: 'dark', style: '1', locale: 'en'
+      theme: 'dark', style: '1', locale: 'en', backgroundColor: '#0d1015', gridColor: '#27272a'
     });
     box.append(widget, script);
     return () => { box.innerHTML = ''; };
   }, [symbol]);
-  return <div ref={ref} className="tradingview-widget-container h-[360px] w-full border border-zinc-800" />;
+  return <div className="h-[520px] w-full"><div ref={ref} className="tradingview-widget-container h-full w-full" /></div>;
 }
 
 export default function App() {
@@ -994,6 +994,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('hub'); // 'hub' | 'create' | 'agents' | 'guardrails' | 'audit' | 'ship'
   const [lang, setLang] = useState('en');
   const [faqOpen, setFaqOpen] = useState(false);
+  const [dockTab, setDockTab] = useState('agents');
+  const [sideTab, setSideTab] = useState('trade');
   const t = I18N[lang];
 
   // Saved Agents Roster (replaces the old raw Hub text input)
@@ -2802,10 +2804,10 @@ export default function App() {
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-5">
         {/* ---------------- TAB: HUB (COMMAND DECK) ---------------- */}
         {activeTab === 'hub' && (
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-            {/* LEFT COLUMN: Saved Agents Dashboard + Live JSON Pipeline */}
-            <section className="xl:col-span-7 border border-zinc-800 bg-[#0d1015] flex flex-col">
-              <div className="px-4 py-3 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+            <section className="lg:col-span-8 space-y-3 min-w-0">
+              <div className="border border-zinc-800 bg-[#0d1015]">
+                <div className="px-4 py-3 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-bold tracking-[0.14em] text-white">
                   {t.terminal.commandTitle}
                 </span>
@@ -2832,9 +2834,26 @@ export default function App() {
                   </button>
                 </div>
               </div>
-
-              <div className="p-4 space-y-4">
-                {/* Saved Agents Mini-Dashboard (replaces raw Hub text input) */}
+                <TradingViewChart
+                  symbol={`BINANCE:${(commandMode === 'perp'
+                    ? (effectiveIntent.pair || 'ETH-USD').split('-')[0]
+                    : effectiveIntent.params?.output_token || 'ETH'
+                  ).replace('WBTC', 'BTC')}USDT`}
+                />
+              </div>
+              <div className="border border-zinc-800 bg-[#0d1015]">
+                <div className="flex border-b border-zinc-800 text-[10px] tracking-[0.14em]">
+                  {['agents', 'positions'].map((id) => (
+                    <button key={id} onClick={() => setDockTab(id)}
+                      className={`px-4 py-2 uppercase border-b-2 ${dockTab === id ? 'border-white text-white' : 'border-transparent text-zinc-500'}`}>
+                      {id}{id === 'positions' ? ` (${positionsWithPnl.length})` : ''}
+                    </button>
+                  ))}
+                </div>
+                <div className="p-3 max-h-[360px] overflow-y-auto">
+                  {dockTab === 'agents' ? (
+                    <div>
+                      {/* Saved Agents Mini-Dashboard (replaces raw Hub text input) */}
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -2903,7 +2922,7 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                       {visibleHubAgents.map((agent) => {
                         const isSelected = agent.id === activeAgent.id;
                         const cardIntent = parsePrompt(agent.prompt, agent.mode, gmxPrices);
@@ -2920,7 +2939,7 @@ export default function App() {
                                 handleSelectAgent(agent);
                               }
                             }}
-                            className={`border p-3 flex flex-col justify-between gap-2.5 text-left cursor-pointer transition-colors ${
+                            className={`border p-2 flex flex-col justify-between gap-1.5 text-left cursor-pointer transition-colors ${
                               isSelected
                                 ? 'border-cyan-500 bg-cyan-950/20'
                                 : 'border-zinc-800 bg-[#07090c] hover:border-zinc-600'
@@ -2959,7 +2978,7 @@ export default function App() {
                               </div>
 
                               <ul className="space-y-1 text-[10px] text-zinc-300 pt-0.5">
-                                {(agent.bullets || []).slice(0, 3).map((b, i) => (
+                                {(agent.bullets || []).slice(0, 1).map((b, i) => (
                                   <li key={i} className="flex gap-1.5 leading-snug">
                                     <span className="text-zinc-600 shrink-0">•</span>
                                     <span>{b}</span>
@@ -3011,7 +3030,95 @@ export default function App() {
                       })}
                     </div>
                   )}
+</div>
+                    </div>
+                  ) : (
+                    <div>
+                      {/* Open GMX v2 Positions Tracker */}
+              <div className="border border-zinc-800 bg-[#0d1015] p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold tracking-[0.14em] text-white">
+                    OPEN GMX v2 POSITIONS ({positionsWithPnl.length})
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold ${
+                      totalUnrealizedPnl >= 0 ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    uPnL: {totalUnrealizedPnl >= 0 ? '+' : ''}
+                    {formatUsd(totalUnrealizedPnl)}
+                  </span>
+                </div>
 
+                {positionsWithPnl.length === 0 ? (
+                  <div className="border border-zinc-800 bg-[#07090c] p-3 text-[10px] text-zinc-500 text-center">
+                    No open perpetual positions. Select a PERP agent and execute to simulate one.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {positionsWithPnl.map((pos) => (
+                      <div
+                        key={pos.id}
+                        className="border border-zinc-800 bg-[#07090c] p-2.5 space-y-1.5 text-[10px]"
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`font-bold ${
+                                pos.side === 'LONG' ? 'text-emerald-400' : 'text-red-400'
+                              }`}
+                            >
+                              {pos.side}
+                            </span>
+                            <span className="font-bold text-white">{pos.pair}</span>
+                            <span className="text-zinc-500">{pos.leverage}x</span>
+                          </div>
+                          <button
+                            onClick={() => handleClosePosition(pos.id)}
+                            className="px-2 py-0.5 border border-zinc-700 hover:border-red-600 text-[9px] text-zinc-300 hover:text-red-200"
+                          >
+                            CLOSE
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap justify-between gap-2 text-[9px] text-zinc-400">
+                          <span>Entry ${formatCleanNumber(pos.entryPrice)}</span>
+                          <span>Mark ${formatCleanNumber(pos.markPrice)}</span>
+                          <span>
+                            Liq{' '}
+                            {pos.liqPrice === 0
+                              ? 'NONE'
+                              : `$${formatCleanNumber(pos.liqPrice)}`}
+                          </span>
+                          <span
+                            className={`font-bold ${
+                              pos.pnlUsd >= 0 ? 'text-emerald-400' : 'text-red-400'
+                            }`}
+                          >
+                            {pos.pnlUsd >= 0 ? '+' : ''}
+                            {formatUsd(pos.pnlUsd)} ({pos.roePct.toFixed(1)}%)
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+            <aside className="lg:col-span-4 space-y-3 min-w-0">
+              <div className="flex border border-zinc-800 text-[10px] tracking-[0.14em]">
+                {['trade', 'limits'].map((id) => (
+                  <button key={id} onClick={() => setSideTab(id)}
+                    className={`flex-1 py-2 uppercase ${sideTab === id ? 'bg-zinc-800 text-white' : 'text-zinc-500'}`}>
+                    {id}
+                  </button>
+                ))}
+              </div>
+              {sideTab === 'trade' ? (
+                <div className="border border-zinc-800 bg-[#0d1015] p-3 space-y-3">
                   {/* Active Agent Intent Engine Bar */}
                   <div className="border border-zinc-800 bg-[#07090c] p-2.5 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3078,11 +3185,10 @@ export default function App() {
                       </div>
                     )}
                   </div>
-                </div>
-
-                {/* Live Spot Quote OR GMX v2 Perpetual Order Ticket */}
+                
+                  {/* Live Spot Quote OR GMX v2 Perpetual Order Ticket */}
                 {commandMode === 'spot' && spotQuote ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
+                  <div className="grid grid-cols-2  gap-2 text-[10px]">
                     <div className="border border-zinc-800/80 bg-zinc-950/70 p-2">
                       <div className="text-[9px] text-zinc-500">EST. OUTPUT</div>
                       <div className="font-bold text-emerald-300 mt-0.5">
@@ -3138,7 +3244,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2  gap-2">
                       <div className="border border-zinc-800 bg-zinc-950/70 p-2">
                         <div className="text-[9px] text-zinc-500">MARK PRICE</div>
                         <div className="font-bold text-white mt-0.5">
@@ -3213,8 +3319,7 @@ export default function App() {
                     )}
                   </div>
                 ) : null}
-
-                {/* Execute Action Row */}
+                  {/* Execute Action Row */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-zinc-800">
                   <div className="text-[10px] text-zinc-500">
                     SESSION KEY:{' '}
@@ -3241,18 +3346,10 @@ export default function App() {
                       : t.terminal.executeBtn}
                   </button>
                 </div>
-                <TradingViewChart
-                  symbol={`BINANCE:${(commandMode === 'perp'
-                    ? (effectiveIntent.pair || 'ETH-USD').split('-')[0]
-                    : effectiveIntent.params?.output_token || 'ETH'
-                  ).replace('WBTC', 'BTC')}USDT`}
-                />
-              </div>
-            </section>
-
-            {/* RIGHT COLUMN: Deterministic Guardrails + Kill Switch + Live Positions */}
-            <aside className="xl:col-span-5 space-y-5">
-              {/* Guardrails Control Card */}
+                </div>
+              ) : (
+                <div>
+                  {/* Guardrails Control Card */}
               <div className="border border-zinc-800 bg-[#0d1015] p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold tracking-[0.14em] text-white">
@@ -3386,7 +3483,8 @@ export default function App() {
                   </div>
                 </div>
               </div>
-
+                </div>
+              )}
               {/* Dual-Mode Kill Switch */}
               <div className="border border-red-900/70 bg-[#120b0d] p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -3405,7 +3503,7 @@ export default function App() {
                     {t.terminal.reauthBtn}
                   </button>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1  gap-2">
                     <button
                       onClick={() => handleKillSwitch('soft')}
                       className="py-2.5 px-2 border border-red-800 bg-red-950/50 hover:bg-red-900/60 text-[9px] font-bold tracking-wider text-red-200"
@@ -3418,76 +3516,6 @@ export default function App() {
                     >
                       {t.terminal.hardKill}
                     </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Open GMX v2 Positions Tracker */}
-              <div className="border border-zinc-800 bg-[#0d1015] p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold tracking-[0.14em] text-white">
-                    OPEN GMX v2 POSITIONS ({positionsWithPnl.length})
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold ${
-                      totalUnrealizedPnl >= 0 ? 'text-emerald-400' : 'text-red-400'
-                    }`}
-                  >
-                    uPnL: {totalUnrealizedPnl >= 0 ? '+' : ''}
-                    {formatUsd(totalUnrealizedPnl)}
-                  </span>
-                </div>
-
-                {positionsWithPnl.length === 0 ? (
-                  <div className="border border-zinc-800 bg-[#07090c] p-3 text-[10px] text-zinc-500 text-center">
-                    No open perpetual positions. Select a PERP agent and execute to simulate one.
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {positionsWithPnl.map((pos) => (
-                      <div
-                        key={pos.id}
-                        className="border border-zinc-800 bg-[#07090c] p-2.5 space-y-1.5 text-[10px]"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`font-bold ${
-                                pos.side === 'LONG' ? 'text-emerald-400' : 'text-red-400'
-                              }`}
-                            >
-                              {pos.side}
-                            </span>
-                            <span className="font-bold text-white">{pos.pair}</span>
-                            <span className="text-zinc-500">{pos.leverage}x</span>
-                          </div>
-                          <button
-                            onClick={() => handleClosePosition(pos.id)}
-                            className="px-2 py-0.5 border border-zinc-700 hover:border-red-600 text-[9px] text-zinc-300 hover:text-red-200"
-                          >
-                            CLOSE
-                          </button>
-                        </div>
-                        <div className="flex flex-wrap justify-between gap-2 text-[9px] text-zinc-400">
-                          <span>Entry ${formatCleanNumber(pos.entryPrice)}</span>
-                          <span>Mark ${formatCleanNumber(pos.markPrice)}</span>
-                          <span>
-                            Liq{' '}
-                            {pos.liqPrice === 0
-                              ? 'NONE'
-                              : `$${formatCleanNumber(pos.liqPrice)}`}
-                          </span>
-                          <span
-                            className={`font-bold ${
-                              pos.pnlUsd >= 0 ? 'text-emerald-400' : 'text-red-400'
-                            }`}
-                          >
-                            {pos.pnlUsd >= 0 ? '+' : ''}
-                            {formatUsd(pos.pnlUsd)} ({pos.roePct.toFixed(1)}%)
-                          </span>
-                        </div>
-                      </div>
-                    ))}
                   </div>
                 )}
               </div>
