@@ -1,4 +1,5 @@
 'use client';
+import GmxPanel from './GmxPanel';
 import { saveChainLimits, setChainKill, readChain, chainAllows } from './chain';
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
@@ -3614,6 +3615,7 @@ export default function App() {
               </div>
                 </div>
               )}
+              <GmxPanel address={walletConnected ? walletAddress : ""} />
               {/* Dual-Mode Kill Switch */}
               <div className="border border-red-900/70 bg-[#120b0d] p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
