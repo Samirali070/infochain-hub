@@ -7,7 +7,7 @@ import { GmxApiSdk } from "@gmx-io/sdk/v2";
 const sdk = new GmxApiSdk({ chainId: 421614 });
 
 type Raw = bigint | string | number | undefined;
-type Pos = {
+type Pos = { marketAddress: string;
   indexName: string; isLong: boolean; sizeInUsd: Raw; collateralUsd: Raw;
   leverage: Raw; pnlAfterFees: Raw; pnlAfterFeesPercentage: Raw;
   entryPrice: Raw; markPrice: Raw; liquidationPrice: Raw;
@@ -21,6 +21,10 @@ export default function GmxPanel({ address }: { address: string }) {
   const [price, setPrice] = useState("...");
   const [positions, setPositions] = useState<Pos[]>([]);
   const [note, setNote] = useState("Loading...");
+  const [slDraft, setSlDraft] = useState<Record<string, string>>({});
+  const [tpDraft, setTpDraft] = useState<Record<string, string>>({});
+  const [orderBusy, setOrderBusy] = useState<Record<string, boolean>>({});
+  const [orderMsg, setOrderMsg] = useState<Record<string, string>>({});
 
   useEffect(() => {
     async function load() {
