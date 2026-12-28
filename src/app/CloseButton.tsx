@@ -1,11 +1,15 @@
 "use client";
 import { useState } from "react";
-import { GmxApiSdk } from "@gmx-io/sdk/v2";
-import { BrowserProvider, parseUnits } from "ethers";
+import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits } from "ethers";
 
-const sdk = new GmxApiSdk({ chainId: 421614 });
-type Pos = { marketAddress: string; collateralTokenAddress: string; isLong: boolean; sizeInUsd: bigint | string };
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const ROUTER = "0x3Fb6d5429612588510341eA60AacC282dB264295";
+const VAULT = "0x1b8AC606de71686fd2a1AEDEcb6E0EFba28909a2";
+const ABI = [
+  "function multicall(bytes[] data) payable returns (bytes[])",
+  "function sendWnt(address receiver, uint256 amount) payable",
+  "function createOrder(((address,address,address,address,address,address,address[]),(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256),uint8,uint8,bool,bool,bool,bytes32,bytes32[])) payable returns (bytes32)",
+];
+type Pos = { marketAddress: string; collateralTokenAddress: string; isLong: boolean; sizeInUsd: bigint | string; markPrice: bigint | string };
 
 async function close(p: Pos, address: string) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -13,32 +17,26 @@ async function close(p: Pos, address: string) {
   await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x66eee" }] });
   const signer = await new BrowserProvider(eth).getSigner();
   const from = await signer.getAddress();
-  if (!same(from, address)) throw new Error("Wrong wallet account selected.");
+  if (from.toLowerCase() !== address.toLowerCase()) throw new Error("Wrong wallet account selected.");
 
-  const market = (await sdk.fetchMarkets()).find((m) => same(m.marketTokenAddress, p.marketAddress));
-  const token = (await sdk.fetchTokens()).find((t) => same(t.address, p.collateralTokenAddress));
-  if (!market || !token) throw new Error("Could not identify the position.");
+  // Accept at most 2% worse than the current price (contract format for ETH).
+  const worst = (BigInt(p.markPrice) * BigInt(p.isLong ? 98 : 102)) / BigInt(100) / BigInt("1000000000000000000");
+  const fee = parseUnits("0.001", "ether");
+  const zero = ZeroAddress;
+  const order = [
+    [from, zero, zero, zero, p.marketAddress, p.collateralTokenAddress, []],
+    [BigInt(p.sizeInUsd), 0, 0, worst, fee, 0, 0, 0],
+    4, 0, p.isLong, false, false, ZeroHash, [],
+  ];
 
-  const order = await sdk.prepareOrder({
-    kind: "decrease",
-    orderType: "market",
-    symbol: market.symbol,
-    direction: p.isLong ? "long" : "short",
-    size: BigInt(p.sizeInUsd),
-    collateralToken: token.symbol,
-    receiveToken: token.symbol,
-    mode: "classic",
-    from,
-  });
-  if (order.payloadType !== "transaction") throw new Error("Unexpected order type.");
-
-  const tx = await signer.sendTransaction({
-    to: order.payload.to,
-    data: order.payload.data,
-    value: BigInt(order.payload.value ?? 0),
-    maxFeePerGas: parseUnits("0.5", "gwei"),
-    maxPriorityFeePerGas: parseUnits("0.03", "gwei"),
-  });
+  const router = new Contract(ROUTER, ABI, signer);
+  const calls = [
+    router.interface.encodeFunctionData("sendWnt", [VAULT, fee]),
+    router.interface.encodeFunctionData("createOrder", [order]),
+  ];
+  const options = { value: fee, maxFeePerGas: parseUnits("0.5", "gwei"), maxPriorityFeePerGas: parseUnits("0.03", "gwei") };
+  await router.multicall.staticCall(calls, { value: fee }); // dry run first
+  const tx = await router.multicall(calls, options);
   await tx.wait();
 }
 
