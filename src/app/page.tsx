@@ -971,6 +971,7 @@ const MonochromeSkylineBackdrop = () => (
 function TradingViewChart({ symbol }) {
   const ref = React.useRef(null);
   useEffect(() => {
+    if (ref.current) ref.current.innerHTML = '';
     const box = ref.current;
     if (!box) return undefined;
     box.innerHTML = '';
@@ -2950,7 +2951,7 @@ export default function App() {
                 </div>
               </div>
                 <TradingViewChart
-                  symbol={tradeChartSymbol ? `BINANCE:${tradeChartSymbol}USDT` : `BINANCE:${(commandMode === 'perp'
+                  key={tradeChartSymbol || "default"} symbol={tradeChartSymbol ? `BINANCE:${tradeChartSymbol}USDT` : tradeChartSymbol ? `BINANCE:${tradeChartSymbol}USDT` : `BINANCE:${(commandMode === 'perp'
                     ? (effectiveIntent.pair || 'ETH-USD').split('-')[0]
                     : effectiveIntent.params?.output_token || 'ETH'
                   ).replace('WBTC', 'BTC')}USDT`}
