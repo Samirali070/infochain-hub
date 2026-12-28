@@ -3316,6 +3316,11 @@ export default function App() {
                     )}
                   </div>
                 ) : null}
+                  {!policyEvaluation.passed && (
+                    <div className="border border-amber-800 bg-amber-950/30 px-2 py-1.5 text-[10px] text-amber-300">
+                      BLOCKED BY: {policyEvaluation.reasons.join(', ').replaceAll('_', ' ')}
+                    </div>
+                  )}
                   {/* Execute Action Row */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-zinc-800">
                   <div className="text-[10px] text-zinc-500">
