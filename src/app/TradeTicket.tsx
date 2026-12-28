@@ -71,8 +71,8 @@ export default function TradeTicket({
     `py-2 font-bold tracking-wider border border-zinc-800 ${on ? color : "text-zinc-500"}`;
 
   return (
-    <div className="min-h-screen bg-[#07090c] p-6 font-mono flex items-start justify-center">
-      <div className="w-full max-w-sm border border-zinc-800 bg-[#0d1015] p-3 space-y-3 text-[10px]">
+    <div className="w-full min-w-0 font-mono">
+      <div className="w-full border border-zinc-800 bg-[#0d1015] p-3 space-y-3 text-[10px]">
         <div className="font-bold tracking-[0.14em] text-zinc-200">
           INFOCHAIN TRADE // GMX TESTNET
         </div>
