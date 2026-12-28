@@ -1,1 +1,0 @@
-cd ~/infochain-hub && pbpaste > changes.patch && git apply --3way changes.patch && rm changes.patch
