@@ -2955,7 +2955,7 @@ export default function App() {
           symbol={
             tradeChartSymbol
               ? `BINANCE:${String(tradeChartSymbol).toUpperCase()}USDT`
-              : `BINANCE:${(commandMode === 'perp' ? (effectiveIntent.pair || 'ETH-USD').split('-')[0] : effectiveIntent.params?.output_token || 'ETH').toUpperCase().replace('WBTC', 'BTC')}USDT`
+              : activeChartSymbol
           }
         />
               </div>
