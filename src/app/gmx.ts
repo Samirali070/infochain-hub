@@ -29,7 +29,7 @@ async function wallet() {
   return new BrowserProvider(eth).getSigner();
 }
 
-export async function marketInfo(name: "BTC" | "ETH") {
+export async function marketInfo(name: "BTC" | "ETH" | "LINK") {
   const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
   const market = markets.find((m) => m.symbol.startsWith(`${name}/USD`) && m.symbol.includes("USDC.SG"));
   const usdc = tokens.find((t) => t.symbol === "USDC.SG");
@@ -94,7 +94,7 @@ async function confirmed(user: string, market: string, isLong: boolean, before: 
 const worstPrice = (price30: bigint, decimals: number, buying: boolean) =>
   (price30 * BigInt(buying ? 102 : 98)) / BigInt(100) / BigInt("1" + "0".repeat(decimals));
 
-export async function openPosition(user: string, name: "BTC" | "ETH", isLong: boolean, margin: number, leverage: number) {
+export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", isLong: boolean, margin: number, leverage: number) {
   const m = await marketInfo(name);
   const signer = await wallet();
   if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");

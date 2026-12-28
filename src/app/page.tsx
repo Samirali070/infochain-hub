@@ -1552,6 +1552,7 @@ export default function App() {
 
   // --- Handlers: Saved Agents CRUD & Builder ---
   const handleSelectAgent = (agent) => {
+    setTradeChartSymbol(null);
     setSelectedAgentId(agent.id);
     setLlmIntentOverride(null);
     setLlmError(null);
@@ -3229,7 +3230,7 @@ export default function App() {
                 ))}
               </div>
               {sideTab === 'trade' ? (
-                <TradeTicket address={walletConnected ? walletAddress : ""} maxLeverage={maxLeverageCap} />
+                <TradeTicket address={walletConnected ? walletAddress : ""} maxLeverage={maxLeverageCap} onMarketChange={setTradeChartSymbol} />
               ) : (
                 <div>
                   {/* Guardrails Control Card */}

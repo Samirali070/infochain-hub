@@ -10,7 +10,7 @@ export default function TradeTicket({
   address?: string;
   maxLeverage?: number;
 }) {
-  const [name, setName] = useState<"BTC" | "ETH">("BTC");
+  const [name, setName] = useState<"BTC" | "ETH" | "LINK">("BTC");
   const [isLong, setLong] = useState(true);
   const [margin, setMargin] = useState("5");
   const [leverage, setLeverage] = useState(2);
@@ -57,7 +57,10 @@ export default function TradeTicket({
       const ok = await openPosition(address, name, isLong, usd, lev);
       setStatus(ok ? "Position opened (preview sim)." : "Not executed.");
     } catch (e) {
-      setStatus(e instanceof Error ? e.message.slice(0, 140) : "Order failed.");
+      const msg = e instanceof Error ? e.message : String(e ?? "");
+      const code = (e as { code?: number | string })?.code;
+      const declined = code === 4001 || code === "ACTION_REJECTED" || /user rejected|rejected|denied|4001/i.test(msg);
+      setStatus(declined ? "Transaction declined." : msg.slice(0, 140) || "Order failed.");
     }
     setBusy(false);
   }
@@ -72,8 +75,8 @@ export default function TradeTicket({
           INFOCHAIN TRADE // GMX TESTNET
         </div>
         <div className="grid grid-cols-2">
-          {(["BTC", "ETH"] as const).map((n) => (
-            <button key={n} disabled={busy} onClick={() => setName(n)} className={tab(name === n)}>
+          {(["BTC", "ETH", "LINK"] as const).map((n) => (
+            <button key={n} disabled={busy} onClick={() => { setName(n); onMarketChange?.(n); }} className={tab(name === n)}>
               {n}/USD
             </button>
           ))}
