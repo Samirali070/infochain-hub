@@ -96,8 +96,8 @@ export default function TradeTicket({
         <div className="font-bold tracking-[0.14em] text-zinc-200">
           INFOCHAIN TRADE // GMX TESTNET
         </div>
-        <div className="grid grid-cols-3">
-          {(["BTC", "ETH", "LINK"] as const).map((n) => (
+        <div className="grid grid-cols-2">
+          {(["BTC", "ETH"] as const).map((n) => (
             <button key={n} disabled={busy} onClick={() => { setName(n); onMarketChange?.(n); }} className={tab(name === n)}>
               {n}/USD
             </button>
