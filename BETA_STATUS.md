@@ -43,3 +43,9 @@ Target remains Arbitrum Sepolia. This is not a mainnet readiness or audit attest
 - Verified 10/10 unit test cases across AI-intent and SL/TP validation; TypeScript and production build passed.
 - Next: authenticated server-side parsing endpoint with fixed configured model, rate limits and bounded request size/timeout, no browser keys; make proposal/review UI reachable and distinguish local preview, live proposal, failures and stale responses. Choose provider and approve API cost before enabling calls.
 - Then persist wallet-scoped agents/configuration; implement price-condition evaluation and dry-run history; connect explicit user-reviewed testnet perp execution only after lifecycle/kill/authorization gates. Spot adapters and background automation/session permissions require separate verification. No autonomous or mainnet execution without approval.
+
+## Order lifecycle increment
+- TradeTicket now displays a linked Arbitrum Sepolia transaction hash and distinguishes broadcast/receipt confirmation from GMX keeper execution; it no longer claims a position opened merely because its size changed. User should check the hash and history before retrying. Order-key correlation, durable pending state and close/kill outcome verification remain outstanding.
+- GMX submission does not retry once a transaction has been broadcast. Receipt uncertainty is explicit; known reverted receipts throw. Trigger requests do not claim confirmation if the receipt cannot be verified.
+- Perp entry checks the on-chain policy in the shared execution helper, also rechecking after any necessary token approval. New approvals request only the required amount; existing allowances are not revoked. Local user/admin policy, slippage, oracle freshness, and daily accounting still require further integration before AI execution.
+- TypeScript, production build and existing 10 unit tests passed; no new on-chain actions or browser tests.

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { chainAllows } from "./chain";
 import { marketInfo, openPosition, usdcBalance } from "./gmx";
 import { estimateEntryLiquidation } from "./triggerValidation";
@@ -25,6 +25,8 @@ export default function TradeTicket({
   const [balance, setBalance] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [txHash, setTxHash] = useState("");
+  const lock = useRef(false);
 
   const max = Math.max(1, Math.min(10, maxLeverage));
   const lev = Math.min(leverage, max);
@@ -56,7 +58,10 @@ export default function TradeTicket({
   }, [address, busy]);
 
   async function open() {
+    if (lock.current) return;
+    lock.current = true;
     setBusy(true);
+    setTxHash("");
     try {
       setStatus("Checking your on-chain limits...");
       if (!(await chainAllows(address, usd, lev)))
@@ -80,14 +85,18 @@ export default function TradeTicket({
         throw new Error("Place the limit entry first, then set SL/TP after execution.");
       }
 
-      const ok = await openPosition(address, name, isLong, usd, lev, slNum, tpNum, limNum);
-      setStatus(ok ? (limNum ? "Limit order placed. See open orders below." : "Position opened.") : "Not executed.");
+      const result = await openPosition(address, name, isLong, usd, lev, slNum, tpNum, limNum);
+      setTxHash(result.hash);
+      setStatus(result.receiptConfirmed
+        ? "Order transaction confirmed. GMX execution is not yet verified; check open orders and trade history."
+        : "Transaction submitted; receipt not verified. Check the transaction before retrying.");
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e ?? "");
       const code = (e as { code?: number | string })?.code;
       const declined = code === 4001 || code === "ACTION_REJECTED" || /user rejected|rejected|denied|4001/i.test(msg);
       setStatus(declined ? "Transaction declined." : msg.slice(0, 140) || "Order failed.");
     }
+    lock.current = false;
     setBusy(false);
   }
 
@@ -223,7 +232,8 @@ export default function TradeTicket({
         >
           {!address ? "CONNECT WALLET" : `OPEN ${isLong ? "LONG" : "SHORT"} ${name}`}
         </button>
-        {status && <p className="text-zinc-400 break-words">{status}</p>}
+        {status && <p className="text-zinc-400 break-words" role="status">{status}</p>}
+        {txHash && <a className="text-cyan-300 underline" href={`https://sepolia.arbiscan.io/tx/${txHash}`} target="_blank" rel="noreferrer">VIEW TRANSACTION</a>}
       </div>
     </div>
   );

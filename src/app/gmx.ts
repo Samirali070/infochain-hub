@@ -1,4 +1,5 @@
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
+import { chainAllows } from "./chain";
 import { estimateEntryLiquidation, validateTriggers } from "./triggerValidation";
 import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits } from "ethers";
 
@@ -171,11 +172,24 @@ async function sendUnchecked(user: string, ...orders: Order[]) {
       if (o.margin > BigInt(0)) calls.push(router.interface.encodeFunctionData("sendTokens", [o.collateral, VAULT, o.margin]));
       calls.push(router.interface.encodeFunctionData("createOrder", [order]));
     }
+    let broadcast = false;
     try {
       const tx = await router.multicall(calls, { value: fee * BigInt(orders.length), ...gas() });
-      await tx.wait();
-      return;
+      broadcast = true;
+      // Once broadcast, never retry a transaction on a receipt/wait error.
+      // Keep its hash even if the RPC cannot confirm it.
+      let receiptConfirmed = false;
+      try {
+        const receipt = await tx.wait();
+        if (receipt?.status === 0) throw new Error("Transaction reverted.");
+        receiptConfirmed = receipt?.status === 1;
+      } catch (error) {
+        const e = error as { receipt?: { status?: number }; message?: string };
+        if (e.receipt?.status === 0 || e.message === "Transaction reverted.") throw error;
+      }
+      return { hash: tx.hash as string, receiptConfirmed };
     } catch (e) {
+      if (broadcast) throw e;
       const data = String((e as { data?: string }).data ?? "");
       if (!data.startsWith("0x5dac504d")) throw e;
       fee = (BigInt("0x" + data.slice(10, 74)) * BigInt(13)) / BigInt(10);
@@ -218,6 +232,10 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
     throw new Error("Place the limit entry first, then set SL/TP after execution.");
   }
 
+  if (!/^0x[0-9a-fA-F]{40}$/.test(user) || leverage > 10 || margin < 0.01) {
+    throw new Error("Invalid wallet, margin or leverage.");
+  }
+  if (!(await chainAllows(user, margin, leverage))) throw new Error("Blocked by on-chain guardrails.");
   const m = await marketInfo(name);
 
   if (!Number.isFinite(m.price) || m.price <= 0) {
@@ -241,17 +259,17 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
   const amount = parseUnits(margin.toFixed(2), m.usdc.decimals);
   const token = new Contract(m.usdc.address, ERC20, signer);
   if ((await token.balanceOf(user)) < amount) throw new Error("Not enough USDC.SG in your wallet.");
-  if ((await token.allowance(user, SPENDER)) < amount) await (await token.approve(SPENDER, parseUnits("1000", m.usdc.decimals), gas())).wait();
-  const before = await sizeOf(user, m.market, isLong);
+  if ((await token.allowance(user, SPENDER)) < amount) await (await token.approve(SPENDER, amount, gas())).wait();
+  if (!(await chainAllows(user, margin, leverage))) throw new Error("Blocked by on-chain guardrails.");
   const size = parseUnits((margin * leverage).toFixed(2), 30);
   const scale = BigInt("1" + "0".repeat(m.decimals));
   if (limitPrice && limitPrice > 0) {
     const trig30 = parseUnits(limitPrice.toFixed(2), 30);
-    await send(user, {
+    const submission = await send(user, {
       market: m.market, collateral: m.usdc.address, margin: amount, type: 3, isLong,
       size, trigger: trig30 / scale, worst: worstPrice(trig30, m.decimals, isLong),
     });
-    return true;
+    return submission;
   }
   const orders: Order[] = [{
     market: m.market, collateral: m.usdc.address, margin: amount, type: 2, isLong, size,
@@ -262,10 +280,7 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
     const t = parseUnits(price.toFixed(2), 30);
     orders.push({ market: m.market, collateral: m.usdc.address, margin: BigInt(0), type, isLong, size, trigger: t / scale, worst: worstPrice(t, m.decimals, !isLong) });
   }
-  await send(user, ...orders);
-  const ok = await confirmed(user, m.market, isLong, before);
-  if (ok) log(`OPEN ${isLong ? "LONG" : "SHORT"} ${name} $${margin} x${leverage}`);
-  return ok;
+  return send(user, ...orders);
 }
 
 const log = (action: string) =>
@@ -279,10 +294,11 @@ export async function closePosition(p: Position, user: string, fraction = 1) {
   const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
   if (!index) throw new Error("Unknown market. Close it on GMX.");
   const before = BigInt(p.sizeInUsd);
-  await send(user, {
+  const submission = await send(user, {
     market: p.marketAddress, collateral: p.collateralTokenAddress, margin: BigInt(0), type: 4, isLong: p.isLong,
     size: fraction >= 1 ? before : (before * BigInt(Math.max(1, Math.min(100, Math.round(fraction * 100))))) / BigInt(100), worst: worstPrice(BigInt(p.markPrice), index.decimals, !p.isLong),
   });
+  if (!submission.receiptConfirmed) return false;
   const ok = await confirmed(user, p.marketAddress, p.isLong, before);
   if (ok) log(`CLOSE ${Math.round(fraction * 100)}% ${p.indexName}`);
   return ok;
@@ -340,5 +356,6 @@ export async function setTriggers(p: Position, user: string, sl: number, tp: num
     orders.push({ market: p.marketAddress, collateral: p.collateralTokenAddress, margin: BigInt(0), type, isLong: p.isLong, size: BigInt(p.sizeInUsd), trigger: t / scale, worst: worstPrice(t, index.decimals, !p.isLong) });
   }
   if (!orders.length) throw new Error("Enter SL and/or TP.");
-  await send(user, ...orders);
+  const submission = await send(user, ...orders);
+  if (!submission.receiptConfirmed) throw new Error(`Transaction submitted; receipt unverified. Check ${submission.hash} before retrying.`);
 }
