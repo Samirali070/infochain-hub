@@ -36,3 +36,10 @@ Target remains Arbitrum Sepolia. This is not a mainnet readiness or audit attest
 - `node --test tests/triggerValidation.test.mjs`: 5/5 passing.
 - Clean checkout initially lacked generated Next.js route types; `npx next typegen` generated them. `npx tsc --noEmit` and `npm run build` then passed. No source workaround or disabled type checking.
 - No production deploy, wallet signatures, database migrations, or secrets accessed. Browser and keeper execution verification remains open.
+
+## AI agent track (parallel with trading lifecycle)
+- Source inspection: saved agent templates and local regex simulator exist. Gemini/OpenAI browser request handlers are present but no active parse/provider control was located in the rendered page; no authenticated server-side model endpoint exists. Agent execution uses simulated audit records, not real GMX or spot transactions. The auto-exec toggle is not a background scheduler. Do not market these as live autonomous agents.
+- Replaced permissive LLM normalization (which silently supplied direction, amount and leverage defaults) with a strict typed proposal validator for current spot/perp schemas. Missing, unknown, contradictory and non-numeric fields fail closed. Local regex previews remain simulations; validation neither authorizes a trade nor executes it. No provider or API key used.
+- Verified 10/10 unit test cases across AI-intent and SL/TP validation; TypeScript and production build passed.
+- Next: authenticated server-side parsing endpoint with fixed configured model, rate limits and bounded request size/timeout, no browser keys; make proposal/review UI reachable and distinguish local preview, live proposal, failures and stale responses. Choose provider and approve API cost before enabling calls.
+- Then persist wallet-scoped agents/configuration; implement price-condition evaluation and dry-run history; connect explicit user-reviewed testnet perp execution only after lifecycle/kill/authorization gates. Spot adapters and background automation/session permissions require separate verification. No autonomous or mainnet execution without approval.

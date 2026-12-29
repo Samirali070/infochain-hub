@@ -4,6 +4,7 @@ import Portfolio from './Portfolio';
 import TradeHistory from './TradeHistory';
 import TradeTicket from './TradeTicket';
 import { closeAll } from './gmx';
+import { validateAiIntent, type SpotParams, type TradingIntent } from './aiIntent';
 import { saveChainLimits, setChainKill, readChain, chainAllows } from './chain';
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
@@ -713,40 +714,6 @@ type AgentTemplate = (typeof CREATOR_TEMPLATES)[number] & {
   isCustom?: boolean;
 };
 
-type SpotParams = {
-  input_token: string;
-  output_token: string;
-  pair: string;
-  amount_usd: number;
-  target_price: string;
-  max_slippage_pct: number;
-  route: string;
-};
-
-type TradingIntent =
-  | {
-      action: "OPEN_PERP";
-      pair: string;
-      side: "LONG" | "SHORT";
-      collateral_usdc: number;
-      leverage: number;
-      stop_loss: number | null;
-      margin_mode: string;
-      route: string;
-      params?: never;
-    }
-  | {
-      action: "SWAP" | "REBALANCE";
-      params: SpotParams;
-      pair?: never;
-      side?: never;
-      collateral_usdc?: never;
-      leverage?: never;
-      stop_loss?: never;
-      margin_mode?: never;
-      route?: never;
-    };
-
 type AgentConfig = {
   mode: string;
   pair: string;
@@ -759,67 +726,6 @@ type AgentConfig = {
   dex?: string;
   condType?: string;
   condPrice?: number;
-};
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null
-    ? value as Record<string, unknown>
-    : {};
-}
-
-const normalizeIntent = (value: unknown, mode: string): TradingIntent => {
-  const raw = asRecord(value);
-  function toPositiveNum(v: unknown, fallback: number): number;
-  function toPositiveNum(v: unknown, fallback: null): number | null;
-  function toPositiveNum(v: unknown, fallback: number | null): number | null {
-    if (v === null || v === undefined || v === '') return fallback;
-    const cleaned = typeof v === 'string' ? v.replace(/[$,\s%]/g, '') : v;
-    const n = Number(cleaned);
-    return Number.isFinite(n) && n >= 0 ? n : fallback;
-  };
-
-  if (mode === 'perp') {
-    const pairRaw = String(raw?.pair || 'ETH-USD').toUpperCase();
-    const pair = pairRaw.includes('-') ? pairRaw : `${pairRaw.replace('/USDC', '')}-USD`;
-    const side = String(raw?.side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
-    const slNum =
-      raw?.stop_loss === null || raw?.stop_loss === undefined || raw?.stop_loss === ''
-        ? null
-        : toPositiveNum(raw.stop_loss, null);
-
-    return {
-      action: 'OPEN_PERP',
-      pair,
-      side,
-      collateral_usdc: toPositiveNum(raw?.collateral_usdc, 250),
-      leverage: Math.max(1, toPositiveNum(raw?.leverage, 3)),
-      stop_loss: slNum && slNum > 0 ? slNum : null,
-      margin_mode: 'ISOLATED',
-      route: 'GMX_V2'
-    };
-  }
-
-  const p = raw.params && typeof raw.params === 'object' ? asRecord(raw.params) : raw;
-  const inputToken = String(p.input_token || 'USDC').toUpperCase();
-  const outputToken = String(p.output_token || 'ETH').toUpperCase();
-  const pair = p.pair
-    ? String(p.pair).toUpperCase()
-    : inputToken === 'USDC'
-    ? `${outputToken}/USDC`
-    : `${inputToken}/${outputToken}`;
-
-  return {
-    action: String(raw?.action || 'SWAP').toUpperCase() === 'REBALANCE' ? 'REBALANCE' : 'SWAP',
-    params: {
-      input_token: inputToken,
-      output_token: outputToken,
-      pair,
-      amount_usd: toPositiveNum(p.amount_usd, 350),
-      target_price: String(p.target_price || 'MARKET'),
-      max_slippage_pct: toPositiveNum(p.max_slippage_pct, 0.5),
-      route: String(p.route || 'UNISWAP V3').toUpperCase()
-    }
-  };
 };
 
 // Build natural-language rules from the Agent Creation page quick-parameter controls
@@ -1999,7 +1905,7 @@ export default function App() {
       }
 
       const parsedJson = JSON.parse(rawText);
-      const normalized = normalizeIntent(parsedJson, commandMode);
+      const normalized = validateAiIntent(parsedJson, commandMode);
       setLlmIntentOverride(normalized);
       notify(`Parsed "${activeAgent.name}" via ${llmModel} (guardrails active).`, 'emerald');
     } catch (err) {
