@@ -103,3 +103,10 @@ Immediate next task: confirm the latest Gemini diagnostics preview and test an e
 - Indicator prompt detection offers direct handoff to the read-only Strategy Lab; no automatic order conversion or execution. No new dependencies or paid requests.
 
 - Verification: TypeScript, Next.js build and 27/27 automated tests pass. New UI and Gemini settings mapping await owner preview test.
+
+## Unified Strategy Lab — signal to manual order review
+- Removed the standalone Trade Proposal UI; AI Studio opens Strategy Lab directly. Immediate manual trades remain in the Hub; spot execution remains unsupported. The old proposal API is retained for compatibility but the Lab does not need a second model call to construct a trade.
+- Lab combines typed signal rules, completed-candle scan, explicit collateral/leverage/stop loss/slippage inputs, deterministic GMX perp draft, local guardrails and live review. No automatic order conversion from an unmatched or historical candle. Entry is blocked unless the newest completed UTC interval matches; stale, revised or changed candles require a new review. Fresh candle data and local policy are rechecked prior to the wallet actions and immediately before order submission; the existing strict on-chain checks, oracle bounds, owner session gate and separate collateral approval remain.
+- The separate execution preview flag is still disabled. No wallet signatures or provider calls, no production changes. This is a manual foreground workflow, not an unattended strategy runner or wallet-wide signal deduplication; one attempted signal per market/side/timeframe/candle is tracked in the mounted workspace only. Browser-local reservation and on-chain checks remain; durable budgets, scheduler, and end-to-end keeper verification are unfinished.
+
+- Verification: TypeScript, Next.js build and 29/29 unit tests passed. Actual browser flow, provider candle freshness and wallet lifecycle still need owner testnet validation.

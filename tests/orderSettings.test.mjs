@@ -25,3 +25,19 @@ test("indicator handoff is advisory and preserves immediate order flow", () => {
   assert.equal(hasIndicatorRules("BTC long when RSI(14) crosses above 30"),true);
   assert.equal(hasIndicatorRules("Buy BTC at market"),false);
 });
+
+test("strategy order maps compiled market and direction with explicit sizing and capped slippage",async()=>{
+  const {strategyEntry}=await import("../src/app/orderSettings.ts");
+  const strategy={market:"ETH",direction:"SHORT",timeframe:"4h",conditions:[]};
+  const fields={amount:5,leverage:2,stopLoss:1500,slippage:0.3};
+  const {intent,slippage}=strategyEntry(strategy,fields,1,false);
+  assert.deepEqual(intent,{action:"OPEN_PERP",pair:"ETH-USD",side:"SHORT",collateral_usdc:5,leverage:2,stop_loss:1500,margin_mode:"ISOLATED",route:"GMX_V2"});
+  assert.equal(slippage,0.3);
+  assert.throws(()=>strategyEntry(strategy,fields,0.2,false));
+  assert.throws(()=>strategyEntry(strategy,{amount:5,leverage:2},1,false));
+  assert.throws(()=>strategyEntry(strategy,{amount:5},1,true));
+  assert.throws(()=>strategyEntry(strategy,{...fields,amount:0.01,leverage:1.5},1,false));
+  assert.throws(()=>strategyEntry({...strategy,market:"ARB"},fields,1,false));
+  assert.equal(strategyEntry(strategy,{amount:5,leverage:2},1,true).intent.stop_loss,null);
+  assert.equal(strategyEntry(strategy,{amount:5,leverage:2},1,true).slippage,1);
+});

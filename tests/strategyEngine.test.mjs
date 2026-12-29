@@ -49,3 +49,13 @@ test("AND across same candle, no lookahead, no insufficient warmup",()=>{
   const prefix=assessStrategy({...strategy,conditions:[{...rsi,operator:"ABOVE",threshold:50},ema]},candles.slice(0,90));
   assert.deepEqual(prefix.latest,scan.history.find(b=>b.timestamp===prefix.latest.timestamp));
 });
+
+test("order handoff accepts only newest matching closed candle and unchanged reviewed signal",async()=>{
+  const {requireCurrentSignal}=await import("../src/app/strategyEngine.ts");
+  const now=Date.UTC(2026,0,1,12,30), ts=Date.UTC(2026,0,1,8);
+  const latest={timestamp:ts,close:100,matched:true};
+  assert.doesNotThrow(()=>requireCurrentSignal(strategy,latest,now,{timestamp:ts,close:100}));
+  for(const candidate of [{...latest,matched:false},{...latest,timestamp:ts-4*3600000},{...latest,timestamp:ts+4*3600000},{...latest,close:NaN}])assert.throws(()=>requireCurrentSignal(strategy,candidate,now));
+  assert.throws(()=>requireCurrentSignal(strategy,latest,now,{timestamp:ts,close:101}));
+  assert.throws(()=>requireCurrentSignal(strategy,latest,now+4*3600000));
+});

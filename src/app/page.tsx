@@ -2783,15 +2783,15 @@ export default function App() {
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-5">
         {activeTab === 'ai' && (
           <AiWorkspace key={activeAgent.id + ':' + walletAddress + ':' + walletChainId} agentName={activeAgent.name}
-            initialPrompt={prompt} initialMode={commandMode} address={walletMode === 'injected' ? walletAddress : ''}
+            initialPrompt={prompt} address={walletMode === 'injected' ? walletAddress : ''}
             chainId={walletChainId} policy={{ maxTrade: maxTradeCap, dailyCap, dailySpent, maxLeverage: maxLeverageCap,
               maxSlippage: maxSlippageCap, mandatoryStopLoss, stopped: killSwitchRevoked || chainPending, enabledDexs, allowedPairs }} />
         )}
         {activeTab === 'hub' && (
           <div className="border border-cyan-900 bg-[#0c151c] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-[11px] font-bold tracking-wider text-cyan-200">AI STUDIO / TRADE PROPOSALS</div>
-              <p className="mt-1 text-[10px] text-zinc-400">Turn a selected agent strategy into a Gemini proposal and review testnet guardrails.</p>
+              <div className="text-[11px] font-bold tracking-wider text-cyan-200">AI STUDIO / STRATEGY LAB</div>
+              <p className="mt-1 text-[10px] text-zinc-400">Compile signal rules, inspect candle matches and review testnet orders.</p>
             </div>
             <button onClick={() => setActiveTab('ai')} className="border border-cyan-700 bg-cyan-950/40 hover:bg-cyan-900/50 px-3 py-2 text-[10px] font-bold tracking-wider text-cyan-200">OPEN AI STUDIO →</button>
           </div>

@@ -484,16 +484,17 @@ async function verifyAiSession(user: string) {
   const body = await r.json();
   if (!r.ok || body.configured !== true || body.authorized !== true || body.executionEnabled !== true) throw new Error("AI execution requires an enabled owner preview session.");
 }
-export async function approveAiCollateral(user:string,intent:PerpIntent,policy:ProposalPolicy) {
+export async function approveAiCollateral(user:string,intent:PerpIntent,policy:ProposalPolicy,verifySignal:()=>Promise<void>) {
   await verifyAiSession(user);
   const fresh = await reviewAiPerp(user,intent,policy);
   if (fresh.allowanceReady) return;
   const signer = await strictSigner(user);
+  await verifySignal();
   const tx = await new Contract(fresh.collateral,ERC20,signer).approve(SPENDER,fresh.amount,gas());
   const receipt = await tx.wait();
   if (receipt?.status !== 1) throw new Error(`Collateral approval not confirmed. Check ${tx.hash} before retrying.`);
 }
-export async function submitAiPerp(user:string,intent:PerpIntent,policy:ProposalPolicy,review:AiPerpReview) {
+export async function submitAiPerp(user:string,intent:PerpIntent,policy:ProposalPolicy,review:AiPerpReview,verifySignal:()=>Promise<void>) {
   if (!navigator.locks) throw new Error("Browser lock unavailable. Use a supported browser for the pilot.");
   return navigator.locks.request(`infochain.ai.submit.${user.toLowerCase()}`,{ifAvailable:true},async lock => {
     if (!lock) throw new Error("Another AI submission is in progress.");
@@ -507,6 +508,8 @@ export async function submitAiPerp(user:string,intent:PerpIntent,policy:Proposal
           (isLong ? fresh.high > review.bound*scale : fresh.low < review.bound*scale) ||
           (isLong ? review.bound > fresh.bound : review.bound < fresh.bound)) throw new Error("Reviewed price, allowance or market changed. Review again.");
       if (intent.stop_loss !== null) validateTriggers(isLong,isLong?Number(fresh.low)/1e30:Number(fresh.high)/1e30,review.liquidation,intent.stop_loss,0);
+      await verifySignal();
+      if (!isFreshQuote(review.stamp) || !isFreshQuote(review.checkedAt) || !isFreshQuote(fresh.stamp)) throw new Error("Review expired during signal verification. Review again.");
       await strictSigner(user);
     };
     await recheck();

@@ -1,8 +1,10 @@
 "use client";
-import { useRef, useState } from "react";
-import { sdk } from "./gmx";
-import { GEMINI_MODEL } from "./aiIntent";
-import { assessStrategy, closedCandles, frameMs, parseStrategyProposal, type StrategyProposal, type Strategy } from "./strategyEngine";
+import { useEffect, useRef, useState } from "react";
+import { sdk, reviewAiPerp, approveAiCollateral, submitAiPerp, type AiPerpReview } from "./gmx";
+import { GEMINI_MODEL, localProposalChecks, type ProposalPolicy } from "./aiIntent";
+import { strategyEntry, allowedSlippage } from "./orderSettings";
+import { isFreshQuote } from "./aiReview";
+import { assessStrategy, closedCandles, frameMs, requireCurrentSignal, parseStrategyProposal, type StrategyProposal, type Strategy } from "./strategyEngine";
 
 const examples=[
   {name:"RSI recovery",prompt:"BTC long signal on 4h candles when RSI(14) crosses above 30 AND close is above EMA(50)."},
@@ -30,18 +32,40 @@ function SignalChart({result}:{result:Assessment}){
     <div className="flex justify-between text-[10px] text-zinc-500"><span>{fmt(lo)} – {fmt(hi)} USD</span><span>{new Date(rows[0].timestamp).toLocaleDateString()} – {new Date(rows.at(-1)!.timestamp).toLocaleDateString()}</span></div>
   </div>;
 }
-export default function StrategyLab({initialPrompt,address,enabled,loginRequired,login,refresh,loginBusy}:{initialPrompt?:string;address:string;enabled:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
+type Draft=ReturnType<typeof strategyEntry>;
+type Reviewed=Draft & {quote:AiPerpReview; signal:{timestamp:number;close:number}};
+const numberInput="mt-1 w-full border border-zinc-700 bg-[#07090c] px-2 py-2 text-[12px] text-white outline-none focus:border-cyan-500";
+async function scanStrategy(strategy:Strategy){
+  const raw=await sdk.fetchOhlcv({symbol:strategy.market,timeframe:strategy.timeframe,limit:250});
+  return assessStrategy(strategy,closedCandles(raw,strategy.timeframe,Date.now()));
+}
+export default function StrategyLab({initialPrompt,agentName,address,policy,enabled,executionEnabled,loginRequired,login,refresh,loginBusy}:{initialPrompt?:string;agentName:string;address:string;policy:ProposalPolicy;enabled:boolean;executionEnabled:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
   const [prompt,setPrompt]=useState(initialPrompt?.trim() ? initialPrompt : examples[0].prompt);
   const [proposal,setProposal]=useState<StrategyProposal|null>(null);
   const [result,setResult]=useState<Assessment|null>(null);
-  const [busy,setBusy]=useState<"compile"|"data"|null>(null);
+  const [busy,setBusy]=useState<"compile"|"data"|"review"|"approve"|"submit"|null>(null);
   const [error,setError]=useState("");
   const [snapshotAt,setSnapshotAt]=useState<number|null>(null);
   const lock=useRef(false);
-  function edit(value:string){setPrompt(value);setProposal(null);setResult(null);setSnapshotAt(null);setError("");}
+  const [fields,setFields]=useState({amount:"",leverage:"",stopLoss:"",slippage:""});
+  const [noStop,setNoStop]=useState(false);
+  const omitStop=noStop&&!policy.mandatoryStopLoss;
+  const [clock,setClock]=useState(Date.now);
+  useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),5000);return ()=>clearInterval(timer);},[]);
+  const [review,setReview]=useState<Reviewed|null>(null);
+  const [approved,setApproved]=useState(false);
+  const [orderError,setOrderError]=useState("");
+  const [submitted,setSubmitted]=useState<{hash:string;receiptConfirmed:boolean}|null>(null);
+  const [attempted,setAttempted]=useState<string[]>([]);
+  const latestPolicy=useRef(policy);
+  latestPolicy.current=policy;
+  function clearReview(){setReview(null);setApproved(false);setOrderError("");}
+  function editField(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));clearReview();}
+
+  function edit(value:string){clearReview();setPrompt(value);setProposal(null);setResult(null);setSnapshotAt(null);setError("");}
   async function compile(){
     if(!enabled||lock.current||!prompt.trim())return;
-    lock.current=true;setBusy("compile");setError("");setProposal(null);setResult(null);setSnapshotAt(null);
+    lock.current=true;clearReview();setBusy("compile");setError("");setProposal(null);setResult(null);setSnapshotAt(null);
     try{
       const r=await fetch("/api/ai/proposal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt,mode:"strategy",address}),signal:AbortSignal.timeout(25000)});
       const b=await r.json();
@@ -54,30 +78,90 @@ export default function StrategyLab({initialPrompt,address,enabled,loginRequired
   async function evaluate(){
     if(!proposal?.strategy||!enabled||lock.current)return;
     const strategy=proposal.strategy;
-    lock.current=true;setBusy("data");setResult(null);setSnapshotAt(null);setError("");
+    lock.current=true;clearReview();setBusy("data");setResult(null);setSnapshotAt(null);setError("");
     try{
-      const raw=await sdk.fetchOhlcv({symbol:strategy.market,timeframe:strategy.timeframe,limit:250});
-      const now=Date.now();
-      const completed=closedCandles(raw,strategy.timeframe,now);
-      setResult(assessStrategy(strategy,completed));setSnapshotAt(now);
+      setResult(await scanStrategy(strategy));setSnapshotAt(Date.now());
     }catch(e){setError(e instanceof Error?e.message:"Candle data unavailable.");}
     finally{lock.current=false;setBusy(null);}
   }
   const strategy=proposal?.strategy;
+  let draft:Draft|null=null, draftError="";
+  if(strategy){
+    try{
+      const values=Object.fromEntries(Object.entries(fields).filter(([key,value])=>value.trim()&&!(key==="stopLoss"&&omitStop)).map(([key,value])=>[key,Number(value)]));
+      draft=strategyEntry(strategy,values,policy.maxSlippage,omitStop);
+    }catch(e){draftError=e instanceof Error?e.message:"Invalid order settings.";}
+  }
+  const checks=draft?[...localProposalChecks(draft.intent,policy),{label:"Selected slippage within guardrail cap",passed:allowedSlippage(draft.slippage,policy.maxSlippage)}]:[];
+  let currentMatch=false;
+  try{if(strategy&&result){requireCurrentSignal(strategy,result.latest,Math.max(clock,Date.now()));currentMatch=true;}}catch{}
+  const signalKey=strategy&&result?`${strategy.market}:${strategy.direction}:${strategy.timeframe}:${result.latest.timestamp}`:"";
+  const alreadyAttempted=attempted.includes(signalKey);
+  const canReview=!!draft&&!!result&&currentMatch&&!alreadyAttempted&&checks.every(c=>c.passed)&&enabled;
+  const reviewMatches=!!review&&!!draft&&JSON.stringify(review.intent)===JSON.stringify(draft.intent)&&review.slippage===draft.slippage;
+  const canApprove=canReview&&reviewMatches&&!!review&&isFreshQuote(review.quote.stamp,Math.max(clock,Date.now()))&&isFreshQuote(review.quote.checkedAt,Math.max(clock,Date.now()))&&executionEnabled;
+
+  async function verifySignal(s:Strategy,expected:{timestamp:number;close:number},d:Draft){
+    const p=latestPolicy.current;
+    if(localProposalChecks(d.intent,p).some(c=>!c.passed)||!allowedSlippage(d.slippage,p.maxSlippage))throw new Error("Current guardrails block the order.");
+    const fresh=await scanStrategy(s);
+    requireCurrentSignal(s,fresh.latest,Date.now(),expected);
+  }
+  async function reviewOrder(){
+    if(!canReview||!strategy||!result||!draft||lock.current)return;
+    const d=draft, s=strategy, expected={timestamp:result.latest.timestamp,close:result.latest.close};
+    lock.current=true;clearReview();setBusy("review");
+    try{
+      await verifySignal(s,expected,d);
+      const quote=await reviewAiPerp(address,d.intent,{...latestPolicy.current,maxSlippage:d.slippage});
+      requireCurrentSignal(s,result.latest,Date.now(),expected);
+      setReview({...d,quote,signal:expected});
+    }catch(e){setOrderError(e instanceof Error?e.message:"Live review failed.");}
+    finally{lock.current=false;setBusy(null);}
+  }
+  async function execute(){
+    if(!canApprove||!approved||!review||!strategy||lock.current)return;
+    const r=review,s=strategy;
+    const kind=r.quote.allowanceReady?"submit":"approve";
+    lock.current=true;setBusy(kind);setOrderError("");
+    try{
+      const verify=()=>verifySignal(s,r.signal,r);
+      const p={...latestPolicy.current,maxSlippage:r.slippage};
+      if(kind==="approve"){
+        await approveAiCollateral(address,r.intent,p,verify);
+        clearReview();setOrderError("Collateral approval completed. Check live guardrails again before submitting.");
+      }else{
+        await verify();
+        setAttempted(prev=>[...prev,signalKey]);
+        const sent=await submitAiPerp(address,r.intent,p,r.quote,verify);
+        setSubmitted(sent);clearReview();
+      }
+    }catch(e){clearReview();setOrderError(e instanceof Error?e.message:"Wallet action failed. Check transaction history before retrying.");}
+    finally{lock.current=false;setBusy(null);}
+  }
   return <div className="grid gap-3 lg:grid-cols-5 items-start">
     <div className={panel+" lg:col-span-2 rounded-md p-4 space-y-3"}>
-      <h2 className="text-sm font-bold text-white">Strategy instructions</h2>
+      <h2 className="text-sm font-bold text-white">Strategy instructions</h2><p className="text-[10px] text-zinc-400">Research workspace · {agentName} · edits do not change the saved agent.</p>
       <div className="flex flex-wrap gap-1">{examples.map(x=><button key={x.name} disabled={!!busy} onClick={()=>edit(x.prompt)} className={button}>{x.name}</button>)}</div>
       <label className="block text-[10px] text-zinc-400">SIGNAL RULES<textarea rows={6} maxLength={2000} disabled={!!busy} value={prompt} onChange={e=>edit(e.target.value)} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-[12px] leading-relaxed text-white outline-none focus:border-cyan-500"/></label>
-      <p className="text-[11px] text-zinc-400">BTC, ETH, LINK · 15m / 1h / 4h / 1d · up to 3 AND rules: RSI, close vs EMA, or percentage change. Specify periods and thresholds. No order size, SL/TP or execution in this lab.</p>
+      <p className="text-[11px] text-zinc-400">BTC, ETH, LINK · 15m / 1h / 4h / 1d · up to 3 AND rules: RSI, close vs EMA, or percentage change. Specify periods and thresholds. Keep order size, stop loss and slippage in the fields below; the AI compiles signal rules only.</p>
       {loginRequired&&<button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={login}>LOG IN WITH WALLET</button>}
       <button className={primary+" w-full"} disabled={!!busy||!enabled||!prompt.trim()} onClick={compile}>{busy==="compile"?"COMPILING…":"COMPILE STRATEGY WITH GEMINI"}</button>
       {!enabled&&<><p className="text-[11px] text-amber-300">Connect the authorized Sepolia owner wallet and enable the preview provider.</p><button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={refresh}>CHECK PROVIDER STATUS</button></>}
       {error&&<p role="alert" className="text-[11px] text-red-300 break-words">{error}</p>}
+      <div className="border-t border-zinc-800 pt-3 space-y-3">
+        <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Order settings</h2><span className="text-[10px] text-cyan-300">GMX PERP</span></div>
+        <p className="text-[10px] text-zinc-400">Market and direction come from the compiled strategy. Enter the exact testnet order size and price limits.</p>
+        <div className="grid grid-cols-2 gap-2">
+          {([["amount","COLLATERAL (USDC)","Enter amount"],["leverage","LEVERAGE (x)","Enter leverage"],["stopLoss","STOP LOSS (USD)","Enter price"],["slippage","MAX SLIPPAGE (%)",String(policy.maxSlippage)]] as [keyof typeof fields,string,string][]).map(([key,title,placeholder])=><label key={key} className="text-[10px] text-zinc-400">{title}<input type="number" step="0.01" min={key==="slippage"?0:key==="leverage"?1:0.01} max={key==="slippage"?Math.min(policy.maxSlippage,5):key==="leverage"?Math.min(policy.maxLeverage,10):1000000} className={numberInput} value={fields[key]} placeholder={placeholder} disabled={!!busy||(key==="stopLoss"&&omitStop)} onChange={e=>editField(key,e.target.value)}/></label>)}
+        </div>
+        {!policy.mandatoryStopLoss&&<label className="flex items-center gap-2 text-[10px] text-zinc-400"><input type="checkbox" checked={noStop} disabled={!!busy} onChange={e=>{setNoStop(e.target.checked);clearReview();}}/> Explicitly omit stop loss</label>}
+        <p className="text-[10px] text-zinc-400">Caps: {policy.maxTrade} USDC · {policy.maxLeverage}x · {policy.maxSlippage}% slippage. Blank slippage uses the configured cap.</p>
+      </div>
     </div>
     <div className="lg:col-span-3 space-y-3">
       <div className={panel+" p-4 space-y-3"}>
-        <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Compiled rules</h2><span className="text-[10px] text-cyan-300">READ ONLY</span></div>
+        <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Compiled rules</h2><span className="text-[10px] text-cyan-300">SIGNAL RULES</span></div>
         {!proposal?<p className="text-[11px] text-zinc-500">Compile instructions to inspect the exact signal rules.</p>:<p className="text-[11px] text-zinc-300">{proposal.reason}</p>}
         {strategy&&<>
           <div className="grid grid-cols-3 gap-2">{[["MARKET",strategy.market+"-USD"],["TIMEFRAME",strategy.timeframe],["SIGNAL SIDE",strategy.direction]].map(([k,v])=><div key={k} className="border border-zinc-800 bg-[#07090c] p-3"><div className="text-[10px] text-zinc-400">{k}</div><div className="text-lg font-bold text-white">{v}</div></div>)}</div>
@@ -92,7 +176,23 @@ export default function StrategyLab({initialPrompt,address,enabled,loginRequired
         <SignalChart result={result}/>
         <p className="text-[10px] text-zinc-400">GMX Sepolia-configured SDK candle data · last evaluated interval ended {new Date(result.latest.timestamp+frameMs[strategy.timeframe]).toLocaleString()} · snapshot {snapshotAt?new Date(snapshotAt).toLocaleTimeString():"—"}. Newest returned bar excluded conservatively. This is a historical signal scan, not fills, returns, live guardrails or a backtest. Refresh manually; no background watcher.</p>
       </div>}
-      <div className="border border-amber-900/60 bg-amber-950/10 p-3 text-[11px] text-amber-200">Signal research only. No wallet transactions, automatic execution or authorization. A matched rule does not establish a safe or profitable trade.</div>
+      <div className={panel+" p-4 space-y-3"}>
+        <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Signal order & guardrails</h2><span className={currentMatch?"text-[10px] text-emerald-300":"text-[10px] text-amber-300"}>{currentMatch?"CURRENT MATCH":"AWAITING CURRENT MATCH"}</span></div>
+        {draft?<div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{[["MARKET",draft.intent.pair],["SIDE",draft.intent.side],["NOTIONAL",fmt(draft.intent.collateral_usdc*draft.intent.leverage)+" USD"],["COLLATERAL",fmt(draft.intent.collateral_usdc)+" USDC"],["STOP LOSS",draft.intent.stop_loss===null?"None":fmt(draft.intent.stop_loss)+" USD"],["MAX SLIPPAGE",draft.slippage+"%"]].map(([k,v])=><div key={k} className="border border-zinc-800 bg-[#07090c] p-2"><div className="text-[10px] text-zinc-400">{k}</div><div className="text-sm font-bold text-white">{v}</div></div>)}</div>:<p className="text-[11px] text-zinc-400">{draftError||"Compile a strategy and complete the order settings."}</p>}
+        {checks.map(c=><div key={c.label} className="flex justify-between gap-2 text-[11px] border-b border-zinc-800 pb-2"><span className="text-zinc-300">{c.label}</span><span className={c.passed?"text-emerald-300":"text-red-300"}>{c.passed?"PASS":"BLOCK"}</span></div>)}
+        {alreadyAttempted&&<p className="text-[11px] text-amber-300">Order already attempted for this signal in this workspace. Check transaction and order history before any retry.</p>}
+        <button className={primary+" w-full"} disabled={!canReview||!!busy} onClick={reviewOrder}>{busy==="review"?"RECHECKING SIGNAL AND GMX…":"CHECK SIGNAL & LIVE GUARDRAILS"}</button>
+        {review&&reviewMatches&&<div className="border border-cyan-800 p-3 space-y-2 text-[11px]">
+          <div className="text-cyan-200 font-bold">LIVE REVIEW SNAPSHOT</div>
+          {[["Oracle midpoint",fmt(review.quote.mark)+" USD"],["Entry price bound",fmt(review.quote.priceUsd)+" USD"],["Est. liquidation",review.quote.liquidation===undefined?"Unavailable":fmt(review.quote.liquidation)+" USD"],["Available collateral",fmt(review.quote.balance)+" USDC"],["Initial fees",review.quote.minFee+" ETH + gas"],["Collateral approval",review.quote.allowanceReady?"Ready":"Required"]].map(([k,v])=><div key={k} className="flex justify-between gap-2"><span className="text-zinc-400">{k}</span><span className="text-white">{v}</span></div>)}
+          <p className="text-zinc-400">Checked {new Date(review.quote.checkedAt).toLocaleTimeString()} · expires within 60 seconds. GMX may still cancel or fail to execute orders.</p>
+        </div>}
+        {executionEnabled?<><label className="flex gap-2 items-start text-[11px] text-zinc-300"><input type="checkbox" checked={approved} disabled={!canApprove||!!busy} onChange={e=>setApproved(e.target.checked)}/>I reviewed the exact testnet order. Local reservations are browser-only and a submitted attempt may count toward the cap.</label>
+          <button className={primary+" w-full"} disabled={!canApprove||!approved||!!busy} onClick={execute}>{busy==="approve"||busy==="submit"?"WALLET ACTION…":review?.quote.allowanceReady?"APPROVE ORDER IN METAMASK":"APPROVE EXACT COLLATERAL IN METAMASK"}</button></>:<p className="text-[11px] text-amber-300">Review only: wallet execution pilot is disabled. No transaction will be sent.</p>}
+        {orderError&&<p role="alert" className="text-[11px] text-red-300 break-words">{orderError}</p>}
+        {submitted&&<div role="status" className="border border-cyan-800 bg-cyan-950/25 p-3 text-[11px] text-cyan-100">{submitted.receiptConfirmed?"Order transaction confirmed; keeper execution not verified.":"Submitted; receipt not verified. Check before retrying."}<a href={`https://sepolia.arbiscan.io/tx/${submitted.hash}`} target="_blank" rel="noreferrer" className="block underline mt-2">View transaction ↗</a></div>}
+        <p className="text-[10px] text-zinc-400">Manual signal scans only. No background watcher or automatic execution. Historical matches are not backtest returns; a current match alone does not establish a safe or profitable trade.</p>
+      </div>
     </div>
   </div>;
 }

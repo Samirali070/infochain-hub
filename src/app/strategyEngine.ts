@@ -114,3 +114,15 @@ export function assessStrategy(strategy:Strategy,candles:Candle[]){
   });
   return {history,latest:history.at(-1)!,matches:history.filter(x=>x.matched).length};
 }
+
+/** Order handoff requires the newest fully closed interval, not merely a historical match. */
+export function requireCurrentSignal(strategy: Strategy, latest: {timestamp:number;close:number;matched:boolean}, now=Date.now(), expected?: {timestamp:number;close:number}) {
+  const duration=frameMs[strategy.timeframe];
+  const newestClosedOpen=Math.floor(now/duration)*duration-duration;
+  if (!latest.matched || !Number.isFinite(latest.close) || latest.close<=0 || latest.timestamp!==newestClosedOpen) {
+    throw new Error("No matching latest completed candle. Refresh the signal before reviewing an order.");
+  }
+  if (expected && (expected.timestamp!==latest.timestamp || expected.close!==latest.close)) {
+    throw new Error("Signal candle changed. Refresh and review the new signal.");
+  }
+}

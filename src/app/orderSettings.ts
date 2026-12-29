@@ -33,3 +33,17 @@ export function checkOrderSettings(proposal: AiProposal, settings: OrderSettings
 }
 
 export const hasIndicatorRules = (prompt: string) => /\b(RSI|EMA|SMA|MACD|Ichimoku|stochastic|candles?|timeframe|recurring)\b/i.test(prompt);
+
+/** Deterministically map a reviewed strategy, never a second model response, to an order. */
+export function strategyEntry(strategy: import("./strategyEngine").Strategy, fields: unknown, cap: number, allowNoStop: boolean) {
+  const settings=parseOrderSettings(fields,"perp");
+  const {amount,leverage,stopLoss}=settings;
+  const slippage=settings.slippage??cap;
+  if (amount===undefined || leverage===undefined) throw new Error("Enter collateral and leverage.");
+  if (stopLoss===undefined && !allowNoStop) throw new Error("Enter an explicit stop-loss price.");
+  if (!allowedSlippage(slippage,cap)) throw new Error("Slippage must be within your guardrail cap and 0–5%.");
+  if (!["BTC","ETH","LINK"].includes(strategy.market) || !["LONG","SHORT"].includes(strategy.direction)) throw new Error("Unsupported signal market or direction.");
+  const notional=amount*leverage;
+  if (notional>1_000_000 || Math.abs(notional*100-Math.round(notional*100))>1e-6) throw new Error("Position size must use exact cent precision.");
+  return {intent:{action:"OPEN_PERP" as const,pair:strategy.market+"-USD",side:strategy.direction,collateral_usdc:amount,leverage,stop_loss:stopLoss??null,margin_mode:"ISOLATED",route:"GMX_V2"},slippage};
+}
