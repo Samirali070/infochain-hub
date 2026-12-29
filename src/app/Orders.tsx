@@ -5,7 +5,7 @@ import { sdk } from "./gmx";
 
 const ROUTER = "0x3Fb6d5429612588510341eA60AacC282dB264295";
 const NAMES: Record<number, string> = { 2: "MARKET OPEN", 3: "LIMIT ENTRY", 4: "MARKET CLOSE", 5: "TAKE PROFIT", 6: "STOP LOSS" };
-export type Row = { marketAddress: string; isLong: boolean; orderType: number; key: string; label: string; size: number; trigger: number; cancelDisabled?: boolean };
+export type Row = { collateralTokenAddress: string; isFrozen: boolean; marketAddress: string; isLong: boolean; orderType: number; key: string; label: string; size: number; trigger: number; cancelDisabled?: boolean };
 
 export type OrderSnapshot = {
   address: string;
@@ -58,12 +58,14 @@ async function loadOrders(address: string): Promise<Row[]> {
     (orders as unknown as { orderType: number }[])
       .map(o => Number(o.orderType))
   );
-  return (orders as unknown as { key: string; orderType: number; marketAddress: string; isLong: boolean; sizeDeltaUsd: bigint; triggerPrice: bigint }[]).map((o) => {
+  return orders.map((o) => {
     const market = markets.find((m) => m.marketTokenAddress.toLowerCase() === o.marketAddress.toLowerCase());
     const index = tokens.find((t) => t.address.toLowerCase() === market?.indexTokenAddress.toLowerCase());
     return {
       key: o.key,
       marketAddress: o.marketAddress,
+      collateralTokenAddress: o.initialCollateralTokenAddress,
+      isFrozen: o.isFrozen,
       isLong: o.isLong,
       orderType: Number(o.orderType),
       cancelDisabled: flags.get(Number(o.orderType)),

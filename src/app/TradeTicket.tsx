@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { chainAllows } from "./chain";
 import { marketInfo, openPosition, usdcBalance } from "./gmx";
+import { estimateEntryLiquidation } from "./triggerValidation";
 
 export default function TradeTicket({
   address = "0x71C9...492b",
@@ -29,15 +30,14 @@ export default function TradeTicket({
   const lev = Math.min(leverage, max);
   const usd = Number(margin) || 0;
   const sizeUsd = usd * lev;
-  const maintRatio = Math.max(minColFactor, 0.005);
-  const liq = price * (isLong ? 1 - (1 / lev) + maintRatio : 1 + (1 / lev) - maintRatio);
+  const liq = estimateEntryLiquidation(price, lev, minColFactor, isLong);
   const money = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
   useEffect(() => {
     let live = true;
     const load = () =>
       marketInfo(name)
-        .then((m) => live && setPrice(m.price))
+        .then((m) => { if (live) { setPrice(m.price); setMinColFactor(m.minCollateralFactor); } })
         .catch(() => live && setPrice(0));
     setPrice(0);
     load();
@@ -204,7 +204,7 @@ export default function TradeTicket({
             ["POSITION FEE", "N/A (via SDK)"],
             ["INITIAL EXEC. FEE", "0.001 ETH / order"],
             ["PRICE IMPACT", "N/A (via SDK)"],
-            ["EST. LIQUIDATION*", price && lev > 1 ? money(liq) : "-"],
+            ["EST. LIQUIDATION*", price && liq !== undefined ? money(liq) : "-"],
           ].map(([k, v]) => (
             <div key={k} className="flex justify-between">
               <span className="text-zinc-500">{k}</span>

@@ -1,4 +1,5 @@
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
+import { estimateEntryLiquidation, validateTriggers } from "./triggerValidation";
 import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits } from "ethers";
 
 export const sdk = new GmxApiSdk({ chainId: 421614 });
@@ -19,7 +20,7 @@ const ERC20 = [
 const gas = () => ({ maxFeePerGas: parseUnits("0.5", "gwei"), maxPriorityFeePerGas: parseUnits("0.03", "gwei") });
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-export type Position = { indexName: string; marketAddress: string; collateralTokenAddress: string; isLong: boolean; sizeInUsd: bigint | string; markPrice: bigint | string };
+export type Position = { indexName: string; marketAddress: string; collateralTokenAddress: string; isLong: boolean; sizeInUsd: bigint | string; markPrice: bigint | string; liquidationPrice?: bigint | string | number };
 
 async function wallet() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -223,12 +224,16 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
     throw new Error("Market price unavailable.");
   }
 
-  if (stopLoss && (isLong ? stopLoss >= m.price : stopLoss <= m.price)) {
-    throw new Error("Invalid stop loss side.");
-  }
-
-  if (takeProfit && (isLong ? takeProfit <= m.price : takeProfit >= m.price)) {
-    throw new Error("Invalid take profit side.");
+  if (stopLoss || takeProfit) {
+    const liquidation = estimateEntryLiquidation(m.price, leverage, m.minCollateralFactor, isLong);
+    validateTriggers(isLong, m.price, liquidation, stopLoss ?? 0, takeProfit ?? 0);
+    // An existing position may merge with the new size; a standalone estimate
+    // cannot validate that combined position. Set its SL/TP after execution.
+    const existing = (await sdk.fetchPositionsInfo({ address: user })).some(
+      p => same(p.marketAddress, m.market) && same(p.collateralTokenAddress, m.usdc.address) &&
+        p.isLong === isLong && BigInt(p.sizeInUsd) > BigInt(0)
+    );
+    if (existing) throw new Error("Position already exists. Set SL/TP after the increase executes.");
   }
 
   const signer = await wallet();
@@ -300,49 +305,26 @@ export async function setPositionTrigger(
   if (!Number.isFinite(triggerPrice) || triggerPrice <= 0) {
     throw new Error(`Invalid ${kind} trigger price.`);
   }
-  const signer = await wallet();
-  if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
-  const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
-  const market = markets.find((m) => same(m.marketTokenAddress, p.marketAddress));
-  const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
-  if (!index) throw new Error("Unknown market.");
-
-  const size = BigInt(p.sizeInUsd);
-  const trigger30 = parseUnits(triggerPrice.toFixed(2), 30);
-  const scale = BigInt("1" + "0".repeat(index.decimals));
-  await send(user, {
-    market: p.marketAddress,
-    collateral: p.collateralTokenAddress,
-    margin: BigInt(0),
-    type: kind === "SL" ? 6 : 5,
-    isLong: p.isLong,
-    size,
-    trigger: trigger30 / scale,
-    worst: worstPrice(trigger30, index.decimals, !p.isLong),
-  });
+  await setTriggers(p, user, kind === "SL" ? triggerPrice : 0, kind === "TP" ? triggerPrice : 0);
   return true;
 }
 
 // SL and TP in one transaction = one MetaMask confirmation.
 export async function setTriggers(p: Position, user: string, sl: number, tp: number) {
+  // Re-read the exact market, direction and collateral position before signing.
+  const positions = await sdk.fetchPositionsInfo({ address: user });
+  const current = positions.find(row =>
+    same(row.marketAddress, p.marketAddress) &&
+    same(row.collateralTokenAddress, p.collateralTokenAddress) &&
+    row.isLong === p.isLong
+  );
+  if (!current || BigInt(current.sizeInUsd) <= BigInt(0)) {
+    throw new Error("Position data unavailable or position already closed.");
+  }
+  p = current;
   const mark = Number(p.markPrice) / 1e30;
-
-  if (!Number.isFinite(sl) || !Number.isFinite(tp) ||
-      sl < 0 || tp < 0 || (!sl && !tp)) {
-    throw new Error("Invalid trigger prices.");
-  }
-
-  if (!Number.isFinite(mark) || mark <= 0 || BigInt(p.sizeInUsd) <= 0) {
-    throw new Error("Position data unavailable.");
-  }
-
-  if (sl && (p.isLong ? sl >= mark : sl <= mark)) {
-    throw new Error("Invalid stop loss side.");
-  }
-
-  if (tp && (p.isLong ? tp <= mark : tp >= mark)) {
-    throw new Error("Invalid take profit side.");
-  }
+  const liquidation = p.liquidationPrice === undefined ? undefined : Number(p.liquidationPrice) / 1e30;
+  validateTriggers(p.isLong, mark, liquidation, sl, tp);
 
   const signer = await wallet();
   if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");

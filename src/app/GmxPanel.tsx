@@ -2,6 +2,7 @@
 import Orders, { type OrderSnapshot } from "./Orders";
 import CloseButton from "./CloseButton";
 import { setTriggers, type Position } from "./gmx";
+import { validateTriggers } from "./triggerValidation";
 import { useEffect, useState, useRef } from "react";
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 
@@ -72,6 +73,7 @@ export default function GmxPanel({ address }: { address: string }) {
         const triggers = (loadedOrders ?? []).filter(o =>
           o.marketAddress.toLowerCase() === p.marketAddress.toLowerCase() &&
           o.isLong === p.isLong &&
+          o.collateralTokenAddress.toLowerCase() === p.collateralTokenAddress.toLowerCase() &&
           (o.orderType === 5 || o.orderType === 6)
         );
         const rows = [
@@ -149,25 +151,8 @@ export default function GmxPanel({ address }: { address: string }) {
                   try {
                     const sl = Number(slDraft[key] || 0);
                     const tp = Number(tpDraft[key] || 0);
-                    const mark = num(p.markPrice);
-
-                    if (!Number.isFinite(sl) ||
-                        !Number.isFinite(tp) ||
-                        sl < 0 || tp < 0 || (!sl && !tp)) {
-                      throw new Error("Enter valid SL and/or TP prices.");
-                    }
-
-                    if (!Number.isFinite(mark) || mark <= 0) {
-                      throw new Error("Mark price unavailable.");
-                    }
-
-                    if (sl && (p.isLong ? sl >= mark : sl <= mark)) {
-                      throw new Error("Stop loss is on the wrong side of mark price.");
-                    }
-
-                    if (tp && (p.isLong ? tp <= mark : tp >= mark)) {
-                      throw new Error("Take profit is on the wrong side of mark price.");
-                    }
+                    validateTriggers(p.isLong, num(p.markPrice),
+                      p.liquidationPrice === undefined ? undefined : num(p.liquidationPrice), sl, tp);
 
                     setOrderMsg(prev => ({
                       ...prev, [key]: "Confirm in MetaMask..."
@@ -209,7 +194,7 @@ export default function GmxPanel({ address }: { address: string }) {
             </div>
             <div className="border-t border-zinc-800 pt-2 space-y-2">
               <div className="font-bold text-zinc-400">
-                OPEN SL/TP // MARKET & SIDE
+                OPEN SL/TP // POSITION MATCH
               </div>
 
               {loadedOrders === null ? (
@@ -227,13 +212,13 @@ export default function GmxPanel({ address }: { address: string }) {
                           : "Unavailable"}
                       </span>
                       <span className="text-zinc-400">
-                        Size ${o.size.toFixed(2)}
+                        Size ${o.size.toFixed(2)}{o.isFrozen ? " · FROZEN" : ""}
                       </span>
                     </div>
                   ))}
 
                   <p className="text-amber-300 text-[9px]">
-                    May include older orders. Full position coverage is not verified.
+                    May include older or frozen orders. Full position coverage is not verified.
                   </p>
                 </>
               )}
