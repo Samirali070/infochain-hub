@@ -135,6 +135,7 @@ export default function AiWorkspace({ agentName, initialPrompt, initialMode, add
             <div className="grid grid-cols-2 gap-1">
               {(["perp", "spot"] as const).map(m => <button key={m} disabled={busy} onClick={() => {setMode(m); clear();}} className={button + (mode === m ? " bg-cyan-950/50 text-cyan-200 border-cyan-700" : " text-zinc-400")}>{m === "perp" ? "GMX PERP" : "SPOT"}</button>)}
             </div>
+            <p className="text-[11px] text-zinc-400">{mode === "spot" ? "Single swap proposal only. Recurring strategies and timeframe indicators are not supported yet; spot execution is disabled." : "Single market entry only. Recurring, indicator-based and dynamic stop strategies are not supported yet."}</p>
             <label className="block text-[10px] text-zinc-400">TRADE INSTRUCTION
               <textarea rows={7} maxLength={2000} disabled={busy} value={prompt} onChange={e => { setPrompt(e.target.value); clear(); }} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] px-3 py-3 text-[12px] leading-relaxed text-white outline-none focus:border-cyan-500" placeholder="Specify market, side, collateral, leverage and stop loss."/>
             </label>
@@ -175,7 +176,7 @@ export default function AiWorkspace({ agentName, initialPrompt, initialMode, add
                 {availability?.executionEnabled ? <><label className="flex items-start gap-2 text-[11px] text-zinc-300"><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)} disabled={!allPassed||busy} className="mt-0.5 accent-cyan-400"/>I have reviewed the exact testnet order and understand that local reservations are browser-only and attempted submissions count toward the local daily cap.</label>
                 <button className={`${primary} w-full`} disabled={!approved||!allPassed||busy||!!submitted} onClick={()=>execute(quote?.allowanceReady?"submit":"approve")}>{quote?.allowanceReady ? "APPROVE ORDER IN METAMASK" : "APPROVE EXACT COLLATERAL IN METAMASK"}</button></> : <p className="text-[11px] text-zinc-400">Execution pilot is locked until live review is verified. No order will be sent from this workspace yet.</p>}
               </div>}
-              {error && <p role="alert" className="text-[11px] text-red-300 break-words">{error}</p>}
+              {proposal && error && <p role="alert" className="text-[11px] text-red-300 break-words">{error}</p>}
             </div>
           </div>
         </div>

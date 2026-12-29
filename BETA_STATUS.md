@@ -65,3 +65,7 @@ Target remains Arbitrum Sepolia. This is not a mainnet readiness or audit attest
 - Automated price bound / freshness / precision tests added. Browser and actual testnet provider/keeper smoke tests remain release gates. No production deployment or database migration authorized.
 
 - Verification: TypeScript and Next.js build passed; all 15 automated tests passed.
+
+## Owner preview evidence and provider diagnostics
+- Owner screenshots show real Gemini output for both an unsupported recurring strategy and a valid ETH-USD perp proposal; all six local checks passed, and live review blocked an existing matching position. No transaction submitted. A later Spot request returned a generic upstream error; the exact Google HTTP status was not recorded at that time, so root cause remains unverified.
+- Added safe upstream-status classification and logs (status, mode, timeout only; no prompt, keys, response body or headers). Strategy limitations shown before generation, duplicate error display removed. No automatic retries or paid calls. TypeScript, build and all 16 tests passed.

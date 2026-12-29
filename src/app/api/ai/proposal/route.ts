@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { session } from "../../auth";
+import { geminiFailure } from "../../../geminiFailure";
 import { extractGeminiProposal, GEMINI_MODEL, proposalInstructions, proposalSchema } from "../../../aiIntent";
 
 export const runtime = "nodejs";
@@ -77,9 +78,16 @@ export async function POST(req: NextRequest) {
           maxOutputTokens: 1024, thinkingConfig: { thinkingLevel: "minimal" } },
       }),
     });
-    if (response.status === 429) return fail("Gemini quota reached. Try later; no automatic retry.", 429);
-    if (!response.ok) return fail("Gemini request unavailable. Check project access and model configuration.", 502);
+    if (!response.ok) {
+      const failure = geminiFailure(response.status);
+      console.warn("[infochain-ai] upstream rejected", { status: response.status, mode });
+      return fail(failure.error, failure.status);
+    }
     const proposal = extractGeminiProposal(await response.json(), mode);
     return json({ ...proposal, model: GEMINI_MODEL, createdAt: Date.now() });
-  } catch { return fail("No valid AI proposal returned. No trade has been sent.", 502); }
+  } catch (error) {
+    const timeout = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    console.warn("[infochain-ai] proposal failed", { mode, timeout });
+    return fail(timeout ? "Gemini request timed out. Try again later; no trade has been sent." : "No valid AI proposal returned. No trade has been sent.", timeout ? 504 : 502);
+  }
 }
