@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import MarketScanner from "./MarketScanner";
+import { SCAN_LIMITS, type ScanLimit } from "./marketScanner";
 import { sdk, reviewAiPerp, approveAiCollateral, submitAiPerp, type AiPerpReview } from "./gmx";
 import { GEMINI_MODEL, localProposalChecks, type ProposalPolicy } from "./aiIntent";
 import { strategyEntry, allowedSlippage } from "./orderSettings";
@@ -35,14 +37,15 @@ function SignalChart({result}:{result:Assessment}){
 type Draft=ReturnType<typeof strategyEntry>;
 type Reviewed=Draft & {quote:AiPerpReview; signal:{timestamp:number;close:number}};
 const numberInput="mt-1 w-full border border-zinc-700 bg-[#07090c] px-2 py-2 text-[12px] text-white outline-none focus:border-cyan-500";
-async function scanStrategy(strategy:Strategy){
-  const raw=await sdk.fetchOhlcv({symbol:strategy.market,timeframe:strategy.timeframe,limit:250});
+async function scanStrategy(strategy:Strategy,limit:ScanLimit){
+  const raw=await sdk.fetchOhlcv({symbol:strategy.market,timeframe:strategy.timeframe,limit});
   return assessStrategy(strategy,closedCandles(raw,strategy.timeframe,Date.now()));
 }
 export default function StrategyLab({initialPrompt,agentName,address,policy,enabled,executionEnabled,loginRequired,login,refresh,loginBusy}:{initialPrompt?:string;agentName:string;address:string;policy:ProposalPolicy;enabled:boolean;executionEnabled:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
   const [prompt,setPrompt]=useState(initialPrompt?.trim() ? initialPrompt : examples[0].prompt);
   const [proposal,setProposal]=useState<StrategyProposal|null>(null);
   const [result,setResult]=useState<Assessment|null>(null);
+  const [historyLimit,setHistoryLimit]=useState<ScanLimit>(250);
   const [busy,setBusy]=useState<"compile"|"data"|"review"|"approve"|"submit"|null>(null);
   const [error,setError]=useState("");
   const [snapshotAt,setSnapshotAt]=useState<number|null>(null);
@@ -60,6 +63,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   const latestPolicy=useRef(policy);
   latestPolicy.current=policy;
   function clearReview(){setReview(null);setApproved(false);setOrderError("");}
+  function changeHistoryLimit(value:ScanLimit){if(lock.current||!SCAN_LIMITS.includes(value))return;clearReview();setHistoryLimit(value);setResult(null);setSnapshotAt(null);}
   function editField(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));clearReview();}
 
   function edit(value:string){clearReview();setPrompt(value);setProposal(null);setResult(null);setSnapshotAt(null);setError("");}
@@ -80,7 +84,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
     const strategy=proposal.strategy;
     lock.current=true;clearReview();setBusy("data");setResult(null);setSnapshotAt(null);setError("");
     try{
-      setResult(await scanStrategy(strategy));setSnapshotAt(Date.now());
+      setResult(await scanStrategy(strategy,historyLimit));setSnapshotAt(Date.now());
     }catch(e){setError(e instanceof Error?e.message:"Candle data unavailable.");}
     finally{lock.current=false;setBusy(null);}
   }
@@ -104,7 +108,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   async function verifySignal(s:Strategy,expected:{timestamp:number;close:number},d:Draft){
     const p=latestPolicy.current;
     if(localProposalChecks(d.intent,p).some(c=>!c.passed)||!allowedSlippage(d.slippage,p.maxSlippage))throw new Error("Current guardrails block the order.");
-    const fresh=await scanStrategy(s);
+    const fresh=await scanStrategy(s,historyLimit);
     requireCurrentSignal(s,fresh.latest,Date.now(),expected);
   }
   async function reviewOrder(){
@@ -144,7 +148,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
       <h2 className="text-sm font-bold text-white">Strategy instructions</h2><p className="text-[10px] text-zinc-400">Research workspace · {agentName} · edits do not change the saved agent.</p>
       <div className="flex flex-wrap gap-1">{examples.map(x=><button key={x.name} disabled={!!busy} onClick={()=>edit(x.prompt)} className={button}>{x.name}</button>)}</div>
       <label className="block text-[10px] text-zinc-400">SIGNAL RULES<textarea rows={6} maxLength={2000} disabled={!!busy} value={prompt} onChange={e=>edit(e.target.value)} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-[12px] leading-relaxed text-white outline-none focus:border-cyan-500"/></label>
-      <p className="text-[11px] text-zinc-400">BTC, ETH, LINK · 15m / 1h / 4h / 1d · up to 3 AND rules: RSI, close vs EMA, or percentage change. Specify periods and thresholds. Keep order size, stop loss and slippage in the fields below; the AI compiles signal rules only.</p>
+      <p className="text-[11px] text-zinc-400">BTC, ETH, LINK for order review · 15m / 1h / 4h / 1d · up to 3 AND rules: RSI, close vs EMA, or percentage change. Specify periods and thresholds. Keep order size, stop loss and slippage in the fields below; the AI compiles signal rules only.</p>
       {loginRequired&&<button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={login}>LOG IN WITH WALLET</button>}
       <button className={primary+" w-full"} disabled={!!busy||!enabled||!prompt.trim()} onClick={compile}>{busy==="compile"?"COMPILING…":"COMPILE STRATEGY WITH GEMINI"}</button>
       {!enabled&&<><p className="text-[11px] text-amber-300">Connect the authorized Sepolia owner wallet and enable the preview provider.</p><button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={refresh}>CHECK PROVIDER STATUS</button></>}
@@ -166,9 +170,11 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         {strategy&&<>
           <div className="grid grid-cols-3 gap-2">{[["MARKET",strategy.market+"-USD"],["TIMEFRAME",strategy.timeframe],["SIGNAL SIDE",strategy.direction]].map(([k,v])=><div key={k} className="border border-zinc-800 bg-[#07090c] p-3"><div className="text-[10px] text-zinc-400">{k}</div><div className="text-lg font-bold text-white">{v}</div></div>)}</div>
           {strategy.conditions.map((c,i)=><div key={i} className="border border-zinc-800 p-2 text-[11px] text-zinc-300">{i>0&&<span className="text-cyan-300 mr-2">AND</span>}{describe(c)}</div>)}
+          <p className="text-[10px] text-zinc-400">History request: {historyLimit} candles. Change depth in the GMX market scanner.</p>
           <button className={primary+" w-full"} disabled={!!busy||!enabled} onClick={evaluate}>{busy==="data"?"LOADING CANDLES…":result?"REFRESH SIGNAL SNAPSHOT":"EVALUATE ON GMX CANDLES"}</button>
         </>}
       </div>
+      {strategy&&<MarketScanner key={JSON.stringify(strategy)} strategy={strategy} enabled={enabled} busy={!!busy} limit={historyLimit} onLimitChange={changeHistoryLimit}/>}
       {result&&strategy&&<div className={panel+" p-4 space-y-3"}>
         <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Signal snapshot</h2><span className={`text-[11px] font-bold ${result.latest.matched?"text-emerald-300":"text-amber-300"}`}>{result.latest.matched?"RULES MATCHED":"WAIT · NO MATCH"}</span></div>
         <div className="grid grid-cols-3 gap-2">{[["CLOSE",fmt(result.latest.close)+" USD"],["MATCHED BARS",String(result.matches)],["EVALUATED BARS",String(result.history.length)]].map(([key,v])=><div key={key} className="border border-zinc-800 p-3"><div className="text-[9px] text-zinc-400">{key}</div><div className="text-base font-bold text-white">{v}</div></div>)}</div>
