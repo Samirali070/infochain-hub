@@ -1,4 +1,5 @@
 "use client";
+import StrategyLab from "./StrategyLab";
 import { useEffect, useRef, useState } from "react";
 import { hexlify, toUtf8Bytes } from "ethers";
 import { reviewAiPerp, approveAiCollateral, submitAiPerp, type AiPerpReview } from "./gmx";
@@ -16,6 +17,7 @@ const primary = "border border-cyan-600 bg-cyan-950/40 hover:bg-cyan-900/50 px-4
 const money = (x: number) => "$" + x.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 export default function AiWorkspace({ agentName, initialPrompt, initialMode, address, chainId, policy }: Props) {
+  const [research, setResearch] = useState(false);
   const [mode, setMode] = useState(initialMode);
   const [prompt, setPrompt] = useState(initialPrompt);
   const [availability, setAvailability] = useState<Availability | null>(null);
@@ -118,16 +120,21 @@ export default function AiWorkspace({ agentName, initialPrompt, initialMode, add
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="text-[10px] tracking-[0.19em] text-cyan-300 font-bold">INFOCHAIN / AI STUDIO</div>
-          <h1 className="mt-1 text-xl md:text-2xl font-semibold tracking-tight text-white">Trade proposal workspace</h1>
-          <p className="mt-1 text-[11px] text-zinc-400">Create an order from your strategy, verify the risk, then approve with your wallet.</p>
+          <h1 className="mt-1 text-xl md:text-2xl font-semibold tracking-tight text-white">{research ? "Strategy Lab" : "Trade proposal workspace"}</h1>
+          <p className="mt-1 text-[11px] text-zinc-400">{research ? "Compile indicator rules and inspect completed-candle matches." : "Create an order from your strategy, verify the risk, then approve with your wallet."}</p>
         </div>
         <span className="border border-cyan-800 bg-cyan-950/30 px-3 py-2 text-[10px] text-cyan-200">ARBITRUM SEPOLIA / TESTNET</span>
       </div>
       <div className="grid gap-2 sm:grid-cols-3 text-[11px]">
         <div className={shell + " p-3"}><div className={label}>MODEL</div><div className="mt-1 font-bold text-white">Gemini 3.5 Flash-Lite</div><div className={availability?.configured ? "text-emerald-300" : "text-amber-300"}>{availability === null ? "Checking provider" : availability.configured ? "Configured · owner pilot" : "API not configured"}</div></div>
         <div className={shell + " p-3"}><div className={label}>WALLET</div><div className="mt-1 font-bold text-white">{testnet ? address.slice(0, 6) + "…" + address.slice(-4) : "Connect testnet wallet"}</div><div className="text-zinc-400">{availability?.authorized ? "Owner session available" : "Wallet login required for AI"}</div></div>
-        <div className={shell + " p-3"}><div className={label}>EXECUTION</div><div className="mt-1 font-bold text-white">{availability?.executionEnabled ? "Manual approval" : "Review only"}</div><div className="text-zinc-400">{availability?.executionEnabled ? "MetaMask confirmation required" : "Execution pilot disabled"}</div></div>
+        <div className={shell + " p-3"}><div className={label}>EXECUTION</div><div className="mt-1 font-bold text-white">{!research && availability?.executionEnabled ? "Manual approval" : "Review only"}</div><div className="text-zinc-400">{research ? "Signal research · no execution" : availability?.executionEnabled ? "MetaMask confirmation required" : "Execution pilot disabled"}</div></div>
       </div>
+      <div className="flex gap-2">
+        <button disabled={busy} onClick={()=>setResearch(false)} className={button+(!research?" bg-cyan-950/50 text-cyan-200 border-cyan-700":" text-zinc-400")}>TRADE PROPOSAL</button>
+        <button disabled={busy} onClick={()=>setResearch(true)} className={button+(research?" bg-cyan-950/50 text-cyan-200 border-cyan-700":" text-zinc-400")}>STRATEGY LAB</button>
+      </div>
+      {research ? <StrategyLab key={address} address={address} enabled={testnet&&availability?.configured===true&&availability.authorized===true} loginRequired={testnet&&availability?.configured===true&&!availability.authorized} login={login} refresh={refresh} loginBusy={busy}/> :
       <div className="grid gap-3 lg:grid-cols-5 items-start">
         <div className={shell + " lg:col-span-2 lg:sticky lg:top-4 rounded-md overflow-hidden"}>
           <div className="p-4 border-b border-zinc-800"><h2 className="text-sm font-bold text-white">1. Strategy</h2><p className="text-[10px] text-zinc-500 mt-1">Loaded from {agentName}; edits here do not change the saved agent.</p></div>
@@ -180,7 +187,7 @@ export default function AiWorkspace({ agentName, initialPrompt, initialMode, add
             </div>
           </div>
         </div>
-      </div>
+      </div>}
     </section>
   );
 }

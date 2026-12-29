@@ -3,6 +3,8 @@ import { session } from "../../auth";
 import { geminiFailure } from "../../../geminiFailure";
 import { extractGeminiProposal, GEMINI_MODEL, proposalInstructions, proposalSchema } from "../../../aiIntent";
 
+import { extractStrategyProposal, strategyInstructions, strategySchema } from "../../../strategyEngine";
+
 export const runtime = "nodejs";
 const MAX_BYTES = 8192;
 const cooldownMs = 10000;
@@ -59,7 +61,7 @@ export async function POST(req: NextRequest) {
   } catch { return fail("Invalid or oversized request.", 400); }
   const { prompt, mode, address } = body;
   if (Object.keys(body).length !== 3 || typeof address !== "string" ||
-      address.toLowerCase() !== user || (mode !== "perp" && mode !== "spot") ||
+      address.toLowerCase() !== user || (mode !== "perp" && mode !== "spot" && mode !== "strategy") ||
       typeof prompt !== "string" || !prompt.trim() || prompt.length > 2000) {
     return fail("Invalid prompt, mode or wallet.", 400);
   }
@@ -72,9 +74,9 @@ export async function POST(req: NextRequest) {
       headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
       signal: AbortSignal.timeout(20000), cache: "no-store",
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: proposalInstructions }] },
+        systemInstruction: { parts: [{ text: mode === "strategy" ? strategyInstructions : proposalInstructions }] },
         contents: [{ role: "user", parts: [{ text: JSON.stringify({ mode, instruction: prompt }) }] }],
-        generationConfig: { responseMimeType: "application/json", responseJsonSchema: proposalSchema(mode),
+        generationConfig: { responseMimeType: "application/json", responseJsonSchema: mode === "strategy" ? strategySchema() : proposalSchema(mode),
           maxOutputTokens: 1024, thinkingConfig: { thinkingLevel: "minimal" } },
       }),
     });
@@ -83,7 +85,8 @@ export async function POST(req: NextRequest) {
       console.warn("[infochain-ai] upstream rejected", { status: response.status, mode });
       return fail(failure.error, failure.status);
     }
-    const proposal = extractGeminiProposal(await response.json(), mode);
+    const raw = await response.json();
+    const proposal = mode === "strategy" ? extractStrategyProposal(raw) : extractGeminiProposal(raw, mode);
     return json({ ...proposal, model: GEMINI_MODEL, createdAt: Date.now() });
   } catch (error) {
     const timeout = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
