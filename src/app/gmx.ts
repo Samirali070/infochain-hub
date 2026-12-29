@@ -60,7 +60,94 @@ export async function usdcBalance(user: string) {
 
 type Order = { market: string; collateral: string; size: bigint; worst: bigint; trigger?: bigint; type: 2 | 3 | 4 | 5 | 6; isLong: boolean; margin: bigint };
 
+const triggerLocks = new Set<string>();
+const triggerCooldown = new Map<string, number>();
+
 async function send(user: string, ...orders: Order[]) {
+  const triggers = orders.filter(
+    o => o.type === 5 || o.type === 6
+  );
+
+  if (!triggers.length) {
+    return sendUnchecked(user, ...orders);
+  }
+
+  const keys = triggers.map(
+    o => `${user.toLowerCase()}:${o.market.toLowerCase()}:${o.isLong}:${o.type}`
+  );
+
+  if (new Set(keys).size !== keys.length) {
+    throw new Error("Duplicate SL/TP in transaction.");
+  }
+
+  const now = Date.now();
+
+  if (keys.some(k =>
+    triggerLocks.has(k) ||
+    (triggerCooldown.get(k) ?? 0) > now
+  )) {
+    throw new Error("Recent SL/TP request. Wait and check open orders.");
+  }
+
+  keys.forEach(k => triggerLocks.add(k));
+
+  let attempted = false;
+
+  try {
+    const raw = await sdk.fetchOrders({ address: user });
+
+    if (!Array.isArray(raw)) {
+      throw new Error("Could not verify existing GMX orders.");
+    }
+
+    const existing = raw as unknown as {
+      marketAddress: string;
+      isLong: boolean;
+      orderType: number;
+    }[];
+
+    for (const e of existing) {
+      if (
+        typeof e.marketAddress !== "string" ||
+        typeof e.isLong !== "boolean" ||
+        !Number.isInteger(Number(e.orderType))
+      ) {
+        throw new Error("Invalid GMX order data.");
+      }
+    }
+
+    for (const o of triggers) {
+      const duplicate = existing.some(e =>
+        same(e.marketAddress, o.market) &&
+        e.isLong === o.isLong &&
+        Number(e.orderType) === o.type
+      );
+
+      if (duplicate) {
+        const label = o.type === 6
+          ? "Stop loss"
+          : "Take profit";
+
+        throw new Error(
+          `${label} already exists. Cancel the existing order first.`
+        );
+      }
+    }
+
+    attempted = true;
+    return await sendUnchecked(user, ...orders);
+
+  } finally {
+    for (const key of keys) {
+      triggerLocks.delete(key);
+      if (attempted) {
+        triggerCooldown.set(key, Date.now() + 120000);
+      }
+    }
+  }
+}
+
+async function sendUnchecked(user: string, ...orders: Order[]) {
   const signer = await wallet();
   const from = await signer.getAddress();
 
