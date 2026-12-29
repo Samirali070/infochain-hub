@@ -60,9 +60,13 @@ export async function usdcBalance(user: string) {
 
 type Order = { market: string; collateral: string; size: bigint; worst: bigint; trigger?: bigint; type: 2 | 3 | 4 | 5 | 6; isLong: boolean; margin: bigint };
 
-async function send(...orders: Order[]) {
+async function send(user: string, ...orders: Order[]) {
   const signer = await wallet();
   const from = await signer.getAddress();
+
+  if (!same(from, user)) {
+    throw new Error("Wallet account changed.");
+  }
   const router = new Contract(ROUTER, ABI, signer);
   let fee = parseUnits("0.001", "ether");
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -111,7 +115,35 @@ const worstPrice = (price30: bigint, decimals: number, buying: boolean) =>
   (price30 * BigInt(buying ? 102 : 98)) / BigInt(100) / BigInt("1" + "0".repeat(decimals));
 
 export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", isLong: boolean, margin: number, leverage: number, stopLoss?: number, takeProfit?: number, limitPrice?: number) {
+  if (!Number.isFinite(margin) || margin <= 0 ||
+      !Number.isFinite(leverage) || leverage < 1) {
+    throw new Error("Invalid margin or leverage.");
+  }
+
+  for (const price of [stopLoss, takeProfit, limitPrice]) {
+    if (price !== undefined && (!Number.isFinite(price) || price <= 0)) {
+      throw new Error("Invalid order price.");
+    }
+  }
+
+  if (limitPrice && (stopLoss || takeProfit)) {
+    throw new Error("Place the limit entry first, then set SL/TP after execution.");
+  }
+
   const m = await marketInfo(name);
+
+  if (!Number.isFinite(m.price) || m.price <= 0) {
+    throw new Error("Market price unavailable.");
+  }
+
+  if (stopLoss && (isLong ? stopLoss >= m.price : stopLoss <= m.price)) {
+    throw new Error("Invalid stop loss side.");
+  }
+
+  if (takeProfit && (isLong ? takeProfit <= m.price : takeProfit >= m.price)) {
+    throw new Error("Invalid take profit side.");
+  }
+
   const signer = await wallet();
   if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
   const amount = parseUnits(margin.toFixed(2), m.usdc.decimals);
@@ -123,7 +155,7 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
   const scale = BigInt("1" + "0".repeat(m.decimals));
   if (limitPrice && limitPrice > 0) {
     const trig30 = parseUnits(limitPrice.toFixed(2), 30);
-    await send({
+    await send(user, {
       market: m.market, collateral: m.usdc.address, margin: amount, type: 3, isLong,
       size, trigger: trig30 / scale, worst: worstPrice(trig30, m.decimals, isLong),
     });
@@ -138,7 +170,7 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
     const t = parseUnits(price.toFixed(2), 30);
     orders.push({ market: m.market, collateral: m.usdc.address, margin: BigInt(0), type, isLong, size, trigger: t / scale, worst: worstPrice(t, m.decimals, !isLong) });
   }
-  await send(...orders);
+  await send(user, ...orders);
   const ok = await confirmed(user, m.market, isLong, before);
   if (ok) log(`OPEN ${isLong ? "LONG" : "SHORT"} ${name} $${margin} x${leverage}`);
   return ok;
@@ -155,7 +187,7 @@ export async function closePosition(p: Position, user: string, fraction = 1) {
   const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
   if (!index) throw new Error("Unknown market. Close it on GMX.");
   const before = BigInt(p.sizeInUsd);
-  await send({
+  await send(user, {
     market: p.marketAddress, collateral: p.collateralTokenAddress, margin: BigInt(0), type: 4, isLong: p.isLong,
     size: fraction >= 1 ? before : (before * BigInt(Math.max(1, Math.min(100, Math.round(fraction * 100))))) / BigInt(100), worst: worstPrice(BigInt(p.markPrice), index.decimals, !p.isLong),
   });
@@ -191,7 +223,7 @@ export async function setPositionTrigger(
   const size = BigInt(p.sizeInUsd);
   const trigger30 = parseUnits(triggerPrice.toFixed(2), 30);
   const scale = BigInt("1" + "0".repeat(index.decimals));
-  await send({
+  await send(user, {
     market: p.marketAddress,
     collateral: p.collateralTokenAddress,
     margin: BigInt(0),
@@ -206,6 +238,25 @@ export async function setPositionTrigger(
 
 // SL and TP in one transaction = one MetaMask confirmation.
 export async function setTriggers(p: Position, user: string, sl: number, tp: number) {
+  const mark = Number(p.markPrice) / 1e30;
+
+  if (!Number.isFinite(sl) || !Number.isFinite(tp) ||
+      sl < 0 || tp < 0 || (!sl && !tp)) {
+    throw new Error("Invalid trigger prices.");
+  }
+
+  if (!Number.isFinite(mark) || mark <= 0 || BigInt(p.sizeInUsd) <= 0) {
+    throw new Error("Position data unavailable.");
+  }
+
+  if (sl && (p.isLong ? sl >= mark : sl <= mark)) {
+    throw new Error("Invalid stop loss side.");
+  }
+
+  if (tp && (p.isLong ? tp <= mark : tp >= mark)) {
+    throw new Error("Invalid take profit side.");
+  }
+
   const signer = await wallet();
   if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
   const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
@@ -220,5 +271,5 @@ export async function setTriggers(p: Position, user: string, sl: number, tp: num
     orders.push({ market: p.marketAddress, collateral: p.collateralTokenAddress, margin: BigInt(0), type, isLong: p.isLong, size: BigInt(p.sizeInUsd), trigger: t / scale, worst: worstPrice(t, index.decimals, !p.isLong) });
   }
   if (!orders.length) throw new Error("Enter SL and/or TP.");
-  await send(...orders);
+  await send(user, ...orders);
 }

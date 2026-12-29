@@ -2,16 +2,16 @@
 import Orders from "./Orders";
 import CloseButton from "./CloseButton";
 import { setTriggers, type Position } from "./gmx";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 
 const sdk = new GmxApiSdk({ chainId: 421614 });
 
 type Raw = bigint | string | number | undefined;
-type Pos = { marketAddress: string;
-  indexName: string; isLong: boolean; sizeInUsd: Raw; collateralUsd: Raw;
+type Pos = Position & {
+  collateralUsd: Raw;
   leverage: Raw; pnlAfterFees: Raw; pnlAfterFeesPercentage: Raw;
-  entryPrice: Raw; markPrice: Raw; liquidationPrice: Raw;
+  entryPrice: Raw; liquidationPrice: Raw;
 };
 
 const num = (v: Raw) => Number(v ?? 0) / 1e30;
@@ -24,6 +24,7 @@ export default function GmxPanel({ address }: { address: string }) {
   const [note, setNote] = useState("Loading...");
   const [slDraft, setSlDraft] = useState<Record<string, string>>({});
   const [tpDraft, setTpDraft] = useState<Record<string, string>>({});
+  const submitLock = useRef(new Set<string>());
   const [orderBusy, setOrderBusy] = useState<Record<string, boolean>>({});
   const [orderMsg, setOrderMsg] = useState<Record<string, string>>({});
 
@@ -60,7 +61,8 @@ export default function GmxPanel({ address }: { address: string }) {
         <span className="text-cyan-200">ETH {price}</span>
       </div>
       {note && <p className="text-zinc-500">{note}</p>}
-      {positions.map((p, i) => {
+      {positions.map((p) => {
+        const key = `${address}-${p.marketAddress}-${p.collateralTokenAddress}-${p.isLong}`;
         const up = num(p.pnlAfterFees) >= 0;
         const rows = [
           ["SIZE", usd(p.sizeInUsd)],
@@ -69,7 +71,7 @@ export default function GmxPanel({ address }: { address: string }) {
           ["MARK", usd(p.markPrice)],
         ];
         return (
-          <div key={i} className="border border-zinc-800 p-3 space-y-2">
+          <div key={key} className="border border-zinc-800 p-3 space-y-2">
             <div className="flex justify-between text-[11px] font-bold">
               <span className={p.isLong ? "text-emerald-300" : "text-red-300"}>
                 {p.isLong ? "LONG" : "SHORT"} {p.indexName} · {(Number(p.leverage ?? 0) / 10000).toFixed(1)}x
@@ -90,71 +92,109 @@ export default function GmxPanel({ address }: { address: string }) {
               <span className="text-zinc-500">LIQUIDATION PRICE</span>
               <span className="font-bold text-amber-300">{usd(p.liquidationPrice)}</span>
             </div>
-            <div className="border-t border-zinc-800 pt-2 space-y-1.5">
-              <div className="grid grid-cols-2 gap-1.5">
-                <div className="flex gap-1">
+            <div className="border-t border-zinc-800 pt-2 space-y-2">
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-red-300">
+                  STOP LOSS
                   <input
                     type="number"
                     min="0"
                     step="any"
                     placeholder="SL $"
-                    value={slDraft[`${p.marketAddress}-${p.isLong}`] || ""}
-                    onChange={(e) => setSlDraft((prev) => ({ ...prev, [`${p.marketAddress}-${p.isLong}`]: e.target.value }))}
-                    className="w-full min-w-0 border border-zinc-800 bg-black px-1.5 py-1 text-[10px] text-white"
+                    disabled={orderBusy[key]}
+                    value={slDraft[key] || ""}
+                    onChange={e => setSlDraft(prev => ({
+                      ...prev, [key]: e.target.value
+                    }))}
+                    className="mt-1 w-full min-w-0 border border-zinc-800 bg-black px-2 py-2 text-white"
                   />
-                  <button
-                    disabled={orderBusy[`${p.marketAddress}-${p.isLong}-SL`]}
-                    onClick={async () => {
-                      const key = `${p.marketAddress}-${p.isLong}`;
-                      const val = Number(slDraft[key]);
-                      if (!val || val <= 0) return;
-                      setOrderBusy((prev) => ({ ...prev, [`${key}-SL`]: true }));
-                      try {
-                        await setTriggers(p as unknown as Position, address, Number(slDraft[key]), Number(tpDraft[key]));
-                        setOrderMsg((prev) => ({ ...prev, [key]: "SL/TP sent." }));
-                      } catch (err) {
-                        setOrderMsg((prev) => ({ ...prev, [key]: err instanceof Error ? err.message.slice(0, 80) : "SL failed." }));
-                      }
-                      setOrderBusy((prev) => ({ ...prev, [`${key}-SL`]: false }));
-                    }}
-                    className="px-2 py-1 border border-red-800/80 bg-red-950/40 text-red-200 text-[9px] font-bold disabled:opacity-40 whitespace-nowrap"
-                  >
-                    SL
-                  </button>
-                </div>
-                <div className="flex gap-1">
+                </label>
+
+                <label className="text-emerald-300">
+                  TAKE PROFIT
                   <input
                     type="number"
                     min="0"
                     step="any"
                     placeholder="TP $"
-                    value={tpDraft[`${p.marketAddress}-${p.isLong}`] || ""}
-                    onChange={(e) => setTpDraft((prev) => ({ ...prev, [`${p.marketAddress}-${p.isLong}`]: e.target.value }))}
-                    className="w-full min-w-0 border border-zinc-800 bg-black px-1.5 py-1 text-[10px] text-white"
+                    disabled={orderBusy[key]}
+                    value={tpDraft[key] || ""}
+                    onChange={e => setTpDraft(prev => ({
+                      ...prev, [key]: e.target.value
+                    }))}
+                    className="mt-1 w-full min-w-0 border border-zinc-800 bg-black px-2 py-2 text-white"
                   />
-                  <button
-                    disabled={orderBusy[`${p.marketAddress}-${p.isLong}-TP`]}
-                    onClick={async () => {
-                      const key = `${p.marketAddress}-${p.isLong}`;
-                      const val = Number(tpDraft[key]);
-                      if (!val || val <= 0) return;
-                      setOrderBusy((prev) => ({ ...prev, [`${key}-TP`]: true }));
-                      try {
-                        await setTriggers(p as unknown as Position, address, Number(slDraft[key]), Number(tpDraft[key]));
-                        setOrderMsg((prev) => ({ ...prev, [key]: "SL/TP sent." }));
-                      } catch (err) {
-                        setOrderMsg((prev) => ({ ...prev, [key]: err instanceof Error ? err.message.slice(0, 80) : "TP failed." }));
-                      }
-                      setOrderBusy((prev) => ({ ...prev, [`${key}-TP`]: false }));
-                    }}
-                    className="px-2 py-1 border border-emerald-800/80 bg-emerald-950/40 text-emerald-200 text-[9px] font-bold disabled:opacity-40 whitespace-nowrap"
-                  >
-                    TP
-                  </button>
-                </div>
+                </label>
               </div>
-              {orderMsg[`${p.marketAddress}-${p.isLong}`] && (
-                <p className="text-[9px] text-zinc-400">{orderMsg[`${p.marketAddress}-${p.isLong}`]}</p>
+
+              <button
+                disabled={orderBusy[key] || !address}
+                onClick={async () => {
+                  if (submitLock.current.has(key)) return;
+
+                  submitLock.current.add(key);
+                  setOrderBusy(prev => ({ ...prev, [key]: true }));
+
+                  try {
+                    const sl = Number(slDraft[key] || 0);
+                    const tp = Number(tpDraft[key] || 0);
+                    const mark = num(p.markPrice);
+
+                    if (!Number.isFinite(sl) ||
+                        !Number.isFinite(tp) ||
+                        sl < 0 || tp < 0 || (!sl && !tp)) {
+                      throw new Error("Enter valid SL and/or TP prices.");
+                    }
+
+                    if (!Number.isFinite(mark) || mark <= 0) {
+                      throw new Error("Mark price unavailable.");
+                    }
+
+                    if (sl && (p.isLong ? sl >= mark : sl <= mark)) {
+                      throw new Error("Stop loss is on the wrong side of mark price.");
+                    }
+
+                    if (tp && (p.isLong ? tp <= mark : tp >= mark)) {
+                      throw new Error("Take profit is on the wrong side of mark price.");
+                    }
+
+                    setOrderMsg(prev => ({
+                      ...prev, [key]: "Confirm in MetaMask..."
+                    }));
+
+                    await setTriggers(p, address, sl, tp);
+
+                    setOrderMsg(prev => ({
+                      ...prev, [key]: "SL/TP orders submitted. Check open orders."
+                    }));
+
+                    setSlDraft(prev => ({ ...prev, [key]: "" }));
+                    setTpDraft(prev => ({ ...prev, [key]: "" }));
+
+                  } catch (e) {
+                    setOrderMsg(prev => ({
+                      ...prev,
+                      [key]: e instanceof Error ? e.message : "SL/TP failed."
+                    }));
+                  } finally {
+                    submitLock.current.delete(key);
+                    setOrderBusy(prev => ({ ...prev, [key]: false }));
+                  }
+                }}
+                className="w-full border border-cyan-800 bg-cyan-950/40 py-2 font-bold text-cyan-200 disabled:opacity-40"
+              >
+                {orderBusy[key] ? "SUBMITTING..." : "SET SL / TP (1 TX)"}
+              </button>
+
+              <p className="text-zinc-500 text-[9px]">
+                Creates new trigger orders. Cancel existing orders before replacing them.
+              </p>
+
+              {orderMsg[key] && (
+                <p className="text-[9px] text-zinc-300 break-words">
+                  {orderMsg[key]}
+                </p>
               )}
             </div>
             <CloseButton position={p} address={address} />

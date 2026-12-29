@@ -1,7 +1,7 @@
 "use client";
-   import { useEffect, useState } from "react";
-   import { chainAllows } from "./chain";
-   import { marketInfo, openPosition, usdcBalance } from "./gmx";
+import { useEffect, useState } from "react";
+import { chainAllows } from "./chain";
+import { marketInfo, openPosition, usdcBalance } from "./gmx";
 
 export default function TradeTicket({
   address = "0x71C9...492b",
@@ -76,6 +76,10 @@ export default function TradeTicket({
       }
       const limNum = limitPrice.trim() ? Number(limitPrice) : undefined;
       if (limNum !== undefined && (!Number.isFinite(limNum) || limNum <= 0)) throw new Error("Invalid Limit price.");
+      if (limNum && (slNum || tpNum)) {
+        throw new Error("Place the limit entry first, then set SL/TP after execution.");
+      }
+
       const ok = await openPosition(address, name, isLong, usd, lev, slNum, tpNum, limNum);
       setStatus(ok ? (limNum ? "Limit order placed. See open orders below." : "Position opened.") : "Not executed.");
     } catch (e) {
@@ -96,8 +100,8 @@ export default function TradeTicket({
         <div className="font-bold tracking-[0.14em] text-zinc-200">
           INFOCHAIN TRADE // GMX TESTNET
         </div>
-        <div className="grid grid-cols-2">
-          {(["BTC", "ETH"] as const).map((n) => (
+        <div className="grid grid-cols-3">
+          {(["BTC", "ETH", "LINK"] as const).map((n) => (
             <button key={n} disabled={busy} onClick={() => { setName(n); onMarketChange?.(n); }} className={tab(name === n)}>
               {n}/USD
             </button>
@@ -198,7 +202,7 @@ export default function TradeTicket({
             ["POSITION SIZE", money(sizeUsd)],
             ["LEVERAGE", `${lev}x`],
             ["POSITION FEE", "N/A (via SDK)"],
-            ["EST. EXECUTION FEE", "~0.001 ETH (cap)"],
+            ["INITIAL EXEC. FEE", "0.001 ETH / order"],
             ["PRICE IMPACT", "N/A (via SDK)"],
             ["EST. LIQUIDATION*", price && lev > 1 ? money(liq) : "-"],
           ].map(([k, v]) => (
