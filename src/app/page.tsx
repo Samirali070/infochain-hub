@@ -3,6 +3,7 @@ import GmxPanel from './GmxPanel';
 import Portfolio from './Portfolio';
 import TradeHistory from './TradeHistory';
 import TradeTicket from './TradeTicket';
+import AiWorkspace from './AiWorkspace';
 import { closeAll } from './gmx';
 import { validateAiIntent, type SpotParams, type TradingIntent } from './aiIntent';
 import { saveChainLimits, setChainKill, readChain, chainAllows } from './chain';
@@ -2515,6 +2516,12 @@ export default function App() {
               >
                 {t.hero.ctaSecondary}
               </button>
+              <button
+                onClick={() => { setView('terminal'); setActiveTab('ai'); }}
+                className="border border-cyan-600 bg-cyan-950/60 hover:bg-cyan-900/60 px-5 py-3 font-mono text-xs tracking-[0.14em] text-cyan-100 transition-colors"
+              >
+                AI STUDIO →
+              </button>
             </div>
 
             <div className="pt-4 flex items-center gap-3 font-mono text-[10px] tracking-[0.14em] text-zinc-400">
@@ -2697,6 +2704,7 @@ export default function App() {
         <nav className="flex items-center gap-1 overflow-x-auto max-w-full">
           {[
             { id: 'hub', label: t.nav.hub },
+            { id: 'ai', label: 'AI STUDIO' },
             { id: 'create', label: t.nav.create },
             { id: 'agents', label: t.nav.agents },
             { id: 'guardrails', label: t.nav.guardrails },
@@ -2782,6 +2790,21 @@ export default function App() {
 
       {/* Workspace Container */}
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-5">
+        {activeTab === 'ai' && (
+          <AiWorkspace key={activeAgent.id + ':' + walletAddress + ':' + walletChainId} agentName={activeAgent.name}
+            initialPrompt={prompt} initialMode={commandMode} address={walletMode === 'injected' ? walletAddress : ''}
+            chainId={walletChainId} policy={{ maxTrade: maxTradeCap, dailyCap, dailySpent, maxLeverage: maxLeverageCap,
+              maxSlippage: maxSlippageCap, mandatoryStopLoss, stopped: killSwitchRevoked, enabledDexs, allowedPairs }} />
+        )}
+        {activeTab === 'hub' && (
+          <div className="border border-cyan-900 bg-[#0c151c] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold tracking-wider text-cyan-200">AI STUDIO / TRADE PROPOSALS</div>
+              <p className="mt-1 text-[10px] text-zinc-400">Turn a selected agent strategy into a Gemini proposal and review testnet guardrails.</p>
+            </div>
+            <button onClick={() => setActiveTab('ai')} className="border border-cyan-700 bg-cyan-950/40 hover:bg-cyan-900/50 px-3 py-2 text-[10px] font-bold tracking-wider text-cyan-200">OPEN AI STUDIO →</button>
+          </div>
+        )}
         {/* ---------------- TAB: HUB (COMMAND DECK) ---------------- */}
         {activeTab === 'hub' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
