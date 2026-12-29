@@ -18,9 +18,19 @@ export async function saveChainLimits(usd: number, leverage: number) {
   await (await c.setLimits(BigInt(Math.round(usd)), Math.min(leverage, 10), fees())).wait();
 }
 
-export async function setChainKill(killed: boolean) {
-  const c = await contract();
-  await (await c.setKill(killed, fees())).wait();
+export async function setChainKill(killed: boolean, user: string) {
+  const eth = window.ethereum;
+  if (!eth || !/^0x[0-9a-f]{40}$/i.test(user)) throw new Error("Connect a testnet wallet.");
+  const accounts = await eth.request({method:"eth_accounts"});
+  if (accounts[0]?.toLowerCase() !== user.toLowerCase() || await eth.request({method:"eth_chainId"}) !== "0x66eee") throw new Error("Wallet or network changed.");
+  const signer = await new BrowserProvider(eth).getSigner(user);
+  if ((await signer.getAddress()).toLowerCase() !== user.toLowerCase()) throw new Error("Wallet changed.");
+  const tx = await new Contract(ADDRESS, ABI, signer).setKill(killed, fees());
+  const receipt = await tx.wait();
+  if (receipt?.status !== 1) throw new Error(`Policy receipt unverified. Check ${tx.hash}.`);
+  const state = await readChain(user);
+  if (state.killed !== killed) throw new Error(`Policy state unverified. Check ${tx.hash}.`);
+  return { hash:tx.hash as string, state };
 }
 
 const READ_ABI = [

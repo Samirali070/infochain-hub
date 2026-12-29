@@ -56,8 +56,8 @@ const I18N = {
       maxTrade: 'Max Trade Cap:',
       dailyCap: 'Daily Spending Cap:',
       maxLev: 'Max Leverage Cap:',
-      killSwitch: 'KILL SWITCH: DISCONNECT ALL SESSION KEYS',
-      killActive: 'SESSION KEYS REVOKED · AGENTS HALTED',
+      killSwitch: 'KILL SWITCH: STOP INFOCHAIN POLICY',
+      killActive: 'INFOCHAIN POLICY STOP REQUESTED / ACTIVE',
       creatorsTitle: 'ADOPT CREATOR AGENTS',
       adoptAction: 'Adopt →'
     },
@@ -83,9 +83,9 @@ const I18N = {
       mandatorySlLabel: 'MANDATORY STOP-LOSS',
       dexLabel: 'WHITELISTED ROUTERS',
       pairsLabel: 'ALLOWED SPOT PAIRS',
-      softKill: 'SOFT KILL: REVOKE SESSION KEYS',
-      hardKill: 'HARD KILL: CLOSE PERPS + REVOKE',
-      reauthBtn: 'RE-AUTHORIZE SESSION KEYS',
+      softKill: 'SOFT KILL: STOP POLICY',
+      hardKill: 'HARD KILL: STOP + REQUEST CLOSES',
+      reauthBtn: 'RESUME POLICY',
       creatorsTitle: 'CREATOR AGENTS // FLAT-FEE TEMPLATES (0% PERFORMANCE FEES)',
       auditTitle: 'DECISION AUDIT LOG // EU AI ACT ART. 50 HYGIENE',
       shipTitle: 'EXPORT & DEPLOY // GITHUB, VERCEL, CLOUDFLARE & SUPABASE',
@@ -103,7 +103,7 @@ const I18N = {
       },
       {
         q: 'What is the difference between Soft Kill and Hard Kill?',
-        a: 'Soft Kill revokes active session keys immediately so agents cannot submit new trades, while leaving open GMX v2 positions untouched for manual management. Hard Kill simulates closing all open leveraged positions to USDC and revoking session keys.'
+        a: 'Soft Kill stops the InfoChain policy, leaving GMX positions and existing orders untouched. Hard Kill also requests position closes. Pending orders may remain active; session-key revocation is not implemented.'
       },
       {
         q: 'Do GMX One-Click Subaccounts enforce max leverage and stop-loss?',
@@ -146,8 +146,8 @@ const I18N = {
       maxTrade: 'Maks. ordre / sikkerhed:',
       dailyCap: 'Dagligt forbruksloft:',
       maxLev: 'Maks. gearing:',
-      killSwitch: 'KILL SWITCH: AFBRYD ALLE SESSION KEYS',
-      killActive: 'SESSION KEYS TILBAGEKALDT · AGENTER STOPPET',
+      killSwitch: 'KILL SWITCH: STOP INFOCHAIN POLICY',
+      killActive: 'INFOCHAIN POLICY STOP ANMODET / AKTIV',
       creatorsTitle: 'ADOPTÉR CREATOR-AGENTER',
       adoptAction: 'Adoptér →'
     },
@@ -173,9 +173,9 @@ const I18N = {
       mandatorySlLabel: 'TVUNGET STOP-LOSS',
       dexLabel: 'GODKENDTE ROUTERS',
       pairsLabel: 'TILLADTE SPOT-PAR',
-      softKill: 'SOFT KILL: TILBAGEKALD SESSION KEYS',
-      hardKill: 'HARD KILL: LUK PERPS + TILBAGEKALD',
-      reauthBtn: 'GENAKTIVÉR SESSION KEYS',
+      softKill: 'SOFT KILL: STOP POLICY',
+      hardKill: 'HARD KILL: STOP + ANMOD OM LUKNING',
+      reauthBtn: 'GENOPTAG POLICY',
       creatorsTitle: 'CREATOR-AGENTER // FAST-PRIS SKABELONER (0% PERFORMANCE-GEBYR)',
       auditTitle: 'BESLUTNINGS-LOG // EU AI ACT ART. 50 TRANSPARENS',
       shipTitle: 'EKSPORT & DRIFT // GITHUB, VERCEL, CLOUDFLARE & SUPABASE',
@@ -193,7 +193,7 @@ const I18N = {
       },
       {
         q: 'Hvad er forskellen på Soft Kill og Hard Kill?',
-        a: 'Soft Kill tilbagekalder session keys øjeblikkeligt så ingen nye ordrer sendes, mens åbne GMX v2 positioner forbliver åbne. Hard Kill simulerer lukning af alle positioner til USDC og tilbagekaldelse af nøgler.'
+        a: 'Soft Kill stopper InfoChain-politikken, men ændrer ikke åbne GMX-positioner eller ordrer. Hard Kill anmoder også om lukninger. Eksisterende ordrer kan stadig være aktive; tilbagekaldelse af session keys er ikke implementeret.'
       },
       {
         q: 'Håndhæver GMX subaccounts selv maks. gearing og stop-loss?',
@@ -1064,6 +1064,12 @@ export default function App() {
   // On-chain truth: what the contract has actually saved
   const [chainState, setChainState] = useState<{ maxTrade: number; maxLev: number; killed: boolean } | null>(null);
   const [chainPending, setChainPending] = useState(false);
+  const policyActionLock = React.useRef(false);
+  const currentWallet = React.useRef(walletAddress);
+  currentWallet.current = walletAddress;
+  const [killResult, setKillResult] = useState('');
+  const [killTransactions, setKillTransactions] = useState<string[]>([]);
+  useEffect(() => { setKillResult(''); setKillTransactions([]); setChainState(null); }, [walletAddress]);
   const refreshChain = useCallback(async (syncSliders = false) => {
     if (!walletAddress) {
       setChainState(null);
@@ -1071,15 +1077,15 @@ export default function App() {
     }
     try {
       const next = await readChain(walletAddress);
+      if (currentWallet.current !== walletAddress) return;
       setChainState(next);
-      setKillSwitchRevoked(next.killed);
+      if (!policyActionLock.current) setKillSwitchRevoked(next.killed);
       if (syncSliders && next.maxTrade > 0) {
         setMaxTradeCap(next.maxTrade);
         setMaxLeverageCap(next.maxLev);
       }
     } catch {
-      setChainState(null);
-      notify('Could not read your contract.', 'red');
+      if (currentWallet.current === walletAddress) { setChainState(null); notify('Could not read your contract.', 'red'); }
     }
   }, [walletAddress, notify]);
 
@@ -1258,7 +1264,7 @@ export default function App() {
   const evaluateIntentPolicy = useCallback(
     (intent: TradingIntent, mode: string) => {
       const reasons = [];
-      if (killSwitchRevoked) reasons.push('SESSION_KEY_REVOKED');
+      if (killSwitchRevoked) reasons.push('POLICY_STOPPED');
 
       if (mode === 'perp') {
         const collateral = intent.collateral_usdc ?? 0;
@@ -1296,7 +1302,7 @@ export default function App() {
         passed,
         reasons,
         label: killSwitchRevoked
-          ? 'REVOKED [KILL SWITCH ACTIVE]'
+          ? 'BLOCKED [KILL SWITCH ACTIVE]'
           : passed
           ? 'PASSED [WITHIN LIMITS]'
           : `BLOCKED [${reasons[0]}]`
@@ -1960,80 +1966,66 @@ export default function App() {
     notify('Removed custom template.');
   };
 
-  const handleKillSwitch = (mode = 'soft') => {
-    setChainPending(true);
-    setChainKill(true)
-      .then(async () => {
-        await refreshChain();
-        notify('Stop confirmed on-chain.', 'red');
-        if (mode === 'hard' && walletAddress) {
-          const r = await closeAll(walletAddress);
-          notify(r.failed ? `${r.failed} of ${r.total} GMX position(s) did NOT close.` : `Closed ${r.total} GMX position(s).`, r.failed ? 'red' : 'emerald');
-        }
-      })
-      .catch(() => notify('WARNING: stop NOT saved on-chain.', 'red'))
-      .finally(() => setChainPending(false));
-    setKillSwitchRevoked(true);
-    setConfirmModalOpen(false);
-    if (mode === 'hard') {
-      notify('HARD KILL requested on-chain — confirm in MetaMask to stop and close GMX positions.', 'red');
-      setAuditLogs((prev) => [
-        {
-          id: `log-${Date.now()}`,
-          timestamp: nowTime(),
-          promptHash: '—',
-          modelId: 'policy-contract',
-          intent: 'HARD_KILL // Requested on-chain stop + closeAll() on GMX v2',
-          status: 'REVOKED [HARD KILL]',
-          txHash: '—'
-        },
-        ...prev
-      ]);
-      return;
+  const handleKillSwitch = async (mode = 'soft') => {
+    if (policyActionLock.current || walletMode !== 'injected' || walletChainId !== '0x66eee' || !walletAddress) {
+      notify('Connect the Arbitrum Sepolia wallet first.', 'red'); return;
     }
-
-    notify('SOFT KILL requested on-chain — confirm in MetaMask. Open GMX positions left untouched.', 'red');
-    setAuditLogs((prev) => [
-      {
-        id: `log-${Date.now()}`,
-        timestamp: nowTime(),
-        promptHash: '—',
-        modelId: 'policy-contract',
-        intent: 'SOFT_KILL // Requested on-chain stop (GMX positions remain open)',
-        status: 'REVOKED [SOFT KILL]',
-        txHash: '—'
-      },
-      ...prev
-    ]);
+    const user = walletAddress;
+    if (mode === 'hard' && !window.confirm('Stop the InfoChain policy and request closes of existing GMX positions? Pending GMX orders may remain active. Each wallet transaction requires confirmation.')) return;
+    policyActionLock.current = true;
+    setChainPending(true); setKillSwitchRevoked(true); setConfirmModalOpen(false);
+    setKillResult('Awaiting wallet confirmation of policy stop.'); setKillTransactions([]);
+    let stopHash = '';
+    try {
+      const confirmed = await setChainKill(true, user);
+      stopHash = confirmed.hash;
+      if (currentWallet.current !== user) return;
+      setChainState(confirmed.state); setKillTransactions([stopHash]);
+      setKillResult('Policy stop verified. Session keys and pending GMX orders have not been revoked or cancelled.');
+      notify('InfoChain policy stop verified.', 'red');
+      if (mode === 'hard') {
+        try {
+          const result = await closeAll(user);
+          if (currentWallet.current !== user) return;
+          setKillTransactions([stopHash, ...result.outcomes.flatMap(o => o.result ? [o.result.hash] : [])]);
+          setKillResult(`Policy stopped. Remaining positions: ${result.remaining ?? 'unknown'}. Open orders: ${result.pending ?? 'unknown'}. ${result.outcomes.length} of ${result.total} close paths attempted. Keeper attribution unverified; pending GMX orders may still execute. ${result.outcomes.find(o=>o.error)?.error ?? ''}`);
+        } catch {
+          setKillResult('Policy stopped, but requesting or verifying GMX closes failed. Review Positions and Open Orders.');
+        }
+      }
+    } catch {
+      if (currentWallet.current === user) {
+        setChainState(null);
+        setKillResult('Policy stop not verified. Local stop remains active. Check wallet and on-chain policy before resuming.');
+        notify('Policy stop not verified.', 'red');
+      }
+    } finally {
+      if (currentWallet.current === user) {
+        setAuditLogs(prev => [{ id: `log-${Date.now()}`, timestamp: nowTime(), promptHash: '—', modelId: 'policy-contract',
+          intent: mode === 'hard' ? 'HARD_KILL // policy stop and close requests' : 'SOFT_KILL // policy stop',
+          status: stopHash ? 'KILL POLICY STOP VERIFIED' : 'KILL STOP UNVERIFIED', txHash: stopHash || '—' }, ...prev]);
+      }
+      policyActionLock.current = false; setChainPending(false);
+    }
   };
 
   const handleReauthorizeKeys = async () => {
-    setChainPending(true);
+    if (policyActionLock.current || walletMode !== 'injected' || walletChainId !== '0x66eee' || !walletAddress) return;
+    const user = walletAddress;
+    if (!window.confirm('Resume the InfoChain policy? Existing GMX orders may still be active.')) return;
+    policyActionLock.current = true; setChainPending(true); setKillResult('Awaiting policy resume confirmation.');
     try {
-      await setChainKill(false);
-      await refreshChain();
+      const confirmed = await setChainKill(false, user);
+      if (currentWallet.current !== user) return;
+      setChainState(confirmed.state); setKillSwitchRevoked(false);
+      setKillTransactions([confirmed.hash]); setKillResult('Policy resumed. No session keys were re-authorized.');
+      notify('Policy resume verified.', 'emerald');
+      setAuditLogs(prev => [{ id: `log-${Date.now()}`, timestamp: nowTime(), promptHash: '—', modelId: 'policy-contract',
+        intent: 'RESUME_POLICY', status: 'PASSED', txHash: confirmed.hash }, ...prev]);
     } catch {
-      notify('Still stopped: not confirmed on-chain.', 'red');
-      return;
-    } finally {
-      setChainPending(false);
-    }
-    setKillSwitchRevoked(false);
-    notify('Re-authorized ERC-4337 session keys with active guardrails.', 'emerald');
-    setAuditLogs((prev) => [
-      {
-        id: `log-${Date.now()}`,
-        timestamp: nowTime(),
-        promptHash: '—',
-        modelId: 'erc4337-kernel',
-        intent: `REAUTH_KEYS // Max $${maxTradeCap} · ${maxLeverageCap}x max · SL:${mandatoryStopLoss ? 'ON' : 'OFF'}`,
-        status: 'PASSED',
-        txHash: '—'
-      },
-      ...prev
-    ]);
+      if (currentWallet.current === user) { setKillSwitchRevoked(true); setChainState(null); setKillResult('Policy resume not verified. Local stop remains active.'); }
+    } finally { policyActionLock.current = false; setChainPending(false); }
   };
-
 
   const performExecution = () => {
     setConfirmModalOpen(false);
@@ -2206,7 +2198,6 @@ export default function App() {
     setAuditLogs([]);
     setCustomTemplates([]);
     setLlmIntentOverride(null);
-    setKillSwitchRevoked(false);
     refreshChain(true);
     setConfirmModalOpen(false);
     try {
@@ -2632,7 +2623,7 @@ export default function App() {
               </div>
 
               <button
-                onClick={() => handleKillSwitch('soft')}
+                disabled={chainPending} onClick={() => handleKillSwitch('soft')}
                 className="w-full border border-red-800/80 bg-red-950/45 hover:bg-red-900/55 px-3 py-2.5 font-mono text-[10px] font-bold tracking-[0.14em] text-red-200 transition-colors"
               >
                 {killSwitchRevoked ? t.preview.killActive : t.preview.killSwitch}
@@ -2780,7 +2771,7 @@ export default function App() {
               : 'SITE STOPPED. Not confirmed on-chain yet.'}
           </span>
           <button
-            onClick={handleReauthorizeKeys}
+            disabled={chainPending} onClick={handleReauthorizeKeys}
             className="px-2.5 py-1 border border-emerald-700 bg-emerald-950/50 hover:bg-emerald-900/60 text-[10px] font-bold text-emerald-200"
           >
             {t.terminal.reauthBtn}
@@ -2794,7 +2785,7 @@ export default function App() {
           <AiWorkspace key={activeAgent.id + ':' + walletAddress + ':' + walletChainId} agentName={activeAgent.name}
             initialPrompt={prompt} initialMode={commandMode} address={walletMode === 'injected' ? walletAddress : ''}
             chainId={walletChainId} policy={{ maxTrade: maxTradeCap, dailyCap, dailySpent, maxLeverage: maxLeverageCap,
-              maxSlippage: maxSlippageCap, mandatoryStopLoss, stopped: killSwitchRevoked, enabledDexs, allowedPairs }} />
+              maxSlippage: maxSlippageCap, mandatoryStopLoss, stopped: killSwitchRevoked || chainPending, enabledDexs, allowedPairs }} />
         )}
         {activeTab === 'hub' && (
           <div className="border border-cyan-900 bg-[#0c151c] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -3048,7 +3039,7 @@ export default function App() {
                 ))}
               </div>
               {sideTab === 'trade' ? (
-                <TradeTicket address={walletConnected ? walletAddress : ""} maxLeverage={maxLeverageCap} onMarketChange={setTradeChartSymbol} />
+                <TradeTicket address={walletConnected ? walletAddress : ""} stopped={killSwitchRevoked || chainPending} maxLeverage={maxLeverageCap} onMarketChange={setTradeChartSymbol} />
               ) : (
                 <div>
                   {/* Guardrails Control Card */}
@@ -3211,29 +3202,31 @@ export default function App() {
               <div className="border border-red-900/70 bg-[#120b0d] p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold tracking-[0.14em] text-red-300">
-                    ON-CHAIN KILL SWITCH // {chainState?.killed ? 'ENGAGED' : killSwitchRevoked ? 'REQUESTED' : 'ARMED'}
+                    ON-CHAIN KILL SWITCH // {chainPending ? 'PENDING' : chainState?.killed ? 'ENGAGED' : killSwitchRevoked ? 'UNVERIFIED STOP' : 'ARMED'}
                   </span>
                   <span className="text-[9px] text-zinc-400">
                     Arbitrum Sepolia
                   </span>
                 </div>
                 {killSwitchRevoked ? (
-                  <button
-                    onClick={handleReauthorizeKeys}
+                  <div className="grid gap-2"><button
+                    disabled={chainPending} onClick={handleReauthorizeKeys}
                     className="w-full py-2.5 border border-emerald-700 bg-emerald-950/40 hover:bg-emerald-900/50 text-[10px] font-bold tracking-[0.14em] text-emerald-200"
                   >
                     RESUME POLICY
                   </button>
+                  <button disabled={chainPending} onClick={() => handleKillSwitch('hard')} className="w-full py-2 border border-red-800 text-red-200 text-[9px] font-bold disabled:opacity-40">REVIEW POSITIONS / REQUEST CLOSES</button>
+                  </div>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
                     <button
-                      onClick={() => handleKillSwitch('soft')}
+                      disabled={chainPending} onClick={() => handleKillSwitch('soft')}
                       className="py-2.5 px-2 border border-red-800 bg-red-950/50 hover:bg-red-900/60 text-[9px] font-bold tracking-wider text-red-200"
                     >
                       STOP NEW TRADES
                     </button>
                     <button
-                      onClick={() => handleKillSwitch('hard')}
+                      disabled={chainPending} onClick={() => handleKillSwitch('hard')}
                       className="py-2.5 px-2 border border-red-600 bg-red-900/50 hover:bg-red-800/70 text-[9px] font-bold tracking-wider text-white"
                     >
                       STOP + REQUEST CLOSES
@@ -3241,6 +3234,9 @@ export default function App() {
                   </div>
                 )}
               </div>
+              {killResult && <div role="status" className="border border-zinc-800 p-3 text-[11px] text-zinc-300 space-y-1">
+                <p>{killResult}</p>{killTransactions.map(hash => <a key={hash} className="block text-cyan-300 underline" href={`https://sepolia.arbiscan.io/tx/${hash}`} target="_blank" rel="noreferrer">View transaction {hash.slice(0,10)}…</a>)}
+              </div>}
               <Portfolio address={walletConnected ? walletAddress : ""} />
               <GmxPanel address={walletConnected ? walletAddress : ""} />
             </aside>

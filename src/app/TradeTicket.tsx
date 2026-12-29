@@ -7,10 +7,12 @@ import { estimateEntryLiquidation } from "./triggerValidation";
 export default function TradeTicket({
   address = "0x71C9...492b",
   maxLeverage = 5,
+  stopped = false,
   onMarketChange,
 }: {
   address?: string;
   maxLeverage?: number;
+  stopped?: boolean;
   onMarketChange?: (symbol: string) => void;
 }) {
   const [name, setName] = useState<"BTC" | "ETH" | "LINK">("BTC");
@@ -59,7 +61,7 @@ export default function TradeTicket({
   }, [address, busy]);
 
   async function open() {
-    if (lock.current) return;
+    if (lock.current || stopped) return;
     lock.current = true;
     setBusy(true);
     setTxHash("");
@@ -235,7 +237,7 @@ export default function TradeTicket({
           ))}
         </div>
         <button
-          disabled={busy || !address || !price || usd <= 0 || (orderType === "limit" && !(Number(limitPrice)>0))}
+          disabled={busy || stopped || !address || !price || usd <= 0 || (orderType === "limit" && !(Number(limitPrice)>0))}
           onClick={open}
           className={`w-full py-3 rounded border font-bold tracking-[0.14em] disabled:opacity-40 ${
             isLong

@@ -1,5 +1,6 @@
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 import { chainAllows } from "./chain";
+import { samePosition, positionSize, closeSize, requestedReductionObserved } from "./closeReview";
 import { estimateEntryLiquidation, validateTriggers } from "./triggerValidation";
 import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits, type JsonRpcSigner } from "ethers";
 
@@ -205,20 +206,6 @@ async function sendWithSigner(user: string, signer: JsonRpcSigner, orders: Order
   throw new Error("Could not set the GMX fee.");
 }
 
-async function sizeOf(user: string, market: string, isLong: boolean) {
-  const list = (await sdk.fetchPositionsInfo({ address: user })) as unknown as Position[];
-  return BigInt(list.find((p) => same(p.marketAddress, market) && p.isLong === isLong)?.sizeInUsd ?? 0);
-}
-
-// "Sent" is not "done": watch the position to see whether GMX executed the order.
-async function confirmed(user: string, market: string, isLong: boolean, before: bigint) {
-  for (let i = 0; i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 3000));
-    if ((await sizeOf(user, market, isLong).catch(() => before)) !== before) return true;
-  }
-  return false;
-}
-
 const worstPrice = (price30: bigint, decimals: number, buying: boolean) =>
   (price30 * BigInt(buying ? 102 : 98)) / BigInt(100) / BigInt("1" + "0".repeat(decimals));
 
@@ -292,31 +279,90 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
 const log = (action: string) =>
   void fetch("/api/logs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).catch(() => {});
 
-export async function closePosition(p: Position, user: string, fraction = 1) {
-  const signer = await wallet();
-  if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
-  const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
-  const market = markets.find((m) => same(m.marketTokenAddress, p.marketAddress));
-  const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
-  if (!index) throw new Error("Unknown market. Close it on GMX.");
-  const before = BigInt(p.sizeInUsd);
-  const submission = await send(user, {
+export type CloseResult = { hash: string; receiptConfirmed: boolean; reductionObserved: boolean };
+const closeLocks = new Set<string>();
+const closeCooldowns = new Map<string, number>();
+export async function closePosition(p: Position, user: string, fraction = 1): Promise<CloseResult> {
+  const key = `${user.toLowerCase()}:${p.marketAddress.toLowerCase()}:${p.collateralTokenAddress.toLowerCase()}:${p.isLong}`;
+  if (closeLocks.has(key) || (closeCooldowns.get(key) ?? 0) > Date.now()) throw new Error("Recent close attempt. Check GMX and wallet history before retrying.");
+  closeLocks.add(key);
+  try {
+    const run = async () => {
+      const result = await requestClose(p, user, fraction);
+      if (!result.reductionObserved) closeCooldowns.set(key, Date.now()+120000);
+      return result;
+    };
+    if (navigator.locks) return await navigator.locks.request(`infochain.close.${key}`, {ifAvailable:true}, async lock => {
+      if (!lock) throw new Error("Another close is in progress.");
+      return run();
+    });
+    return await run();
+  } finally { closeLocks.delete(key); }
+}
+
+async function requestClose(p: Position, user: string, fraction: number): Promise<CloseResult> {
+  const signer = await strictSigner(user);
+  const [positions, orders, markets, tokens] = await Promise.all([
+    sdk.fetchPositionsInfo({ address: user }), sdk.fetchOrders({ address: user }), sdk.fetchMarkets(), sdk.fetchTokens()
+  ]);
+  if (!Array.isArray(positions) || !Array.isArray(orders)) throw new Error("GMX account snapshot unavailable.");
+  const current = positions.find(row => samePosition(row, p));
+  const before = positionSize(positions, p);
+  if (!current || before !== BigInt(p.sizeInUsd)) throw new Error("Position changed. Refresh before requesting a close.");
+  const size = closeSize(before, fraction);
+  if (orders.some(o => o.marketAddress.toLowerCase() === p.marketAddress.toLowerCase() && o.isLong === p.isLong && [2,3,4].includes(Number(o.orderType)))) {
+    throw new Error("Matching pending entry or close order. Review Open Orders before retrying.");
+  }
+  const market = markets.find(m => same(m.marketTokenAddress, p.marketAddress));
+  const index = tokens.find(t => market && same(t.address, market.indexTokenAddress));
+  if (!index || BigInt(current.markPrice) <= BigInt(0)) throw new Error("GMX market or mark price unavailable.");
+  await strictSigner(user);
+  const submission = await sendWithSigner(user, signer, [{
     market: p.marketAddress, collateral: p.collateralTokenAddress, margin: BigInt(0), type: 4, isLong: p.isLong,
-    size: fraction >= 1 ? before : (before * BigInt(Math.max(1, Math.min(100, Math.round(fraction * 100))))) / BigInt(100), worst: worstPrice(BigInt(p.markPrice), index.decimals, !p.isLong),
+    size, worst: worstPrice(BigInt(current.markPrice), index.decimals, !p.isLong),
+  }], async () => {
+    await strictSigner(user);
+    const [fresh, pending] = await Promise.all([sdk.fetchPositionsInfo({address:user}),sdk.fetchOrders({address:user})]);
+    if (positionSize(fresh,p) !== before || !Array.isArray(pending) ||
+        pending.some(o => o.marketAddress.toLowerCase() === p.marketAddress.toLowerCase() && o.isLong === p.isLong && [2,3,4].includes(Number(o.orderType)))) {
+      throw new Error("Position or pending orders changed. Refresh before closing.");
+    }
   });
-  if (!submission.receiptConfirmed) return false;
-  const ok = await confirmed(user, p.marketAddress, p.isLong, before);
-  if (ok) log(`CLOSE ${Math.round(fraction * 100)}% ${p.indexName}`);
-  return ok;
+  if (!submission.receiptConfirmed) return { ...submission, reductionObserved: false };
+  for (let i = 0; i < 15; i++) {
+    await new Promise(r => setTimeout(r, 3000));
+    try {
+      const latest = positionSize(await sdk.fetchPositionsInfo({ address: user }), p);
+      if (requestedReductionObserved(before, size, latest)) {
+        log(`CLOSE REDUCTION OBSERVED ${p.indexName} (keeper attribution unverified)`);
+        return { ...submission, reductionObserved: true };
+      }
+    } catch { /* missing snapshots are not closure evidence */ }
+  }
+  return { ...submission, reductionObserved: false };
 }
 
 export async function closeAll(user: string) {
-  const list = (await sdk.fetchPositionsInfo({ address: user })) as unknown as Position[];
-  let failed = 0;
-  for (const p of list) if (!(await closePosition(p, user).catch(() => false))) failed++;
-  return { total: list.length, failed };
+  await strictSigner(user);
+  const list = await sdk.fetchPositionsInfo({ address: user });
+  if (!Array.isArray(list)) throw new Error("Position snapshot unavailable.");
+  const outcomes: { market: string; result?: CloseResult; error?: string }[] = [];
+  for (const p of list) {
+    try {
+      const result = await closePosition(p, user);
+      outcomes.push({ market: p.indexName, result });
+      // Do not automatically continue prompting after an uncertain submission.
+      if (!result.reductionObserved) break;
+    } catch (e) {
+      outcomes.push({ market: p.indexName, error: e instanceof Error ? e.message : "Close unavailable." });
+      break;
+    }
+  }
+  const [positions, orders] = await Promise.allSettled([sdk.fetchPositionsInfo({ address:user }), sdk.fetchOrders({ address:user })]);
+  const remaining = positions.status === "fulfilled" && Array.isArray(positions.value) ? positions.value.length : null;
+  const pending = orders.status === "fulfilled" && Array.isArray(orders.value) ? orders.value.length : null;
+  return { total:list.length, outcomes, remaining, pending };
 }
-
 
 export async function setPositionTrigger(
   p: Position,

@@ -7,6 +7,7 @@ export default function CloseButton({ position, address }: { position: unknown; 
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [pct, setPct] = useState(1);
+  const [hash, setHash] = useState("");
 
   async function onClick() {
     if (!armed) return setArmed(true);
@@ -14,8 +15,9 @@ export default function CloseButton({ position, address }: { position: unknown; 
     setBusy(true);
     setStatus("Confirm in MetaMask, then waiting for GMX...");
     try {
-      const ok = await closePosition(position as Position, address, pct);
-      setStatus(ok ? (pct < 1 ? "Partly closed." : "Closed.") : "Not executed. Check GMX Trades for the reason before retrying.");
+      const result = await closePosition(position as Position, address, pct);
+      setHash(result.hash);
+      setStatus(result.reductionObserved ? "Requested reduction observed; keeper order attribution unverified." : result.receiptConfirmed ? "Receipt confirmed; reduction not verified. Check GMX before retrying." : "Submitted; receipt not verified. Do not retry until checked.");
     } catch (e) {
       setStatus(e instanceof Error ? e.message.slice(0, 120) : "Close failed.");
     }
@@ -38,6 +40,7 @@ export default function CloseButton({ position, address }: { position: unknown; 
         {armed ? `CONFIRM CLOSE ${pct * 100}%` : `CLOSE ${pct * 100}%`}
       </button>
       {status && <div className="text-[9px] text-zinc-400">{status}</div>}
+      {hash && <a className="block text-[9px] text-cyan-300 underline" href={`https://sepolia.arbiscan.io/tx/${hash}`} target="_blank" rel="noreferrer">View close transaction</a>}
     </div>
   );
 }
