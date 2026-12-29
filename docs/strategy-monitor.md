@@ -16,3 +16,28 @@ The Strategy Lab saves the reviewed compiled rule, original prompt, historical c
 6. Only after these tests may this feature be called working in preview. An in-app inbox is included; email, Telegram, mobile push and delivery tracking are future features.
 
 The endpoint is hard-limited to Vercel Preview, owner-only or authenticated scheduler, eight strategies; each strategy checks only the most recent completed bar, claims a five-minute lease and atomically checkpoints plus inserts a match. The database enforces unique wallet/slot and unique strategy/candle; a failed fetch leaves prior checkpoint and retries later. Current rules are BTC/ETH/LINK, four timeframes and up to three AND conditions. No production changes.
+
+## Automatic scheduler design (preview only)
+The Supabase Edge worker reuses the same TypeScript monitor as CHECK NOW.
+It is pinned to the dedicated preview URL and the Sepolia GMX candle endpoint.
+The proposed private scheduler table binds to the sole existing preview owner;
+an expiring one-use random ticket authenticates each invocation in addition to
+gateway JWT verification. No service-role key travels via pg_net. The Edge
+runtime uses its built-in server credential only for the existing REST/RPC
+queries. No secrets are added to source. No Gemini, transaction, Vercel
+protection change, or production fallback.
+
+Activation received explicit owner approval for new pg_cron/pg_net extensions and
+the isolated service-role grants. Applied the preview scheduler SQL, verified grants
+and ticket consumption/replay/expiry, deployed the Edge function with JWT
+verification enabled (upload its entrypoint and shared TypeScript dependencies
+with the same relative paths), then enqueued once using the enabled public legacy
+anon JWT. HTTP 200 returned zero due work, no errors and a consumed ticket.
+Created the five-minute cron job (active, id 1). Multiple scheduled runs and a
+new due candle still require verification. To stop the background worker globally, use
+`cron.unschedule('infochain-preview-monitor')`. CHECK NOW stays available as a
+manual fallback. An eligible timestamp alone does not establish scheduler health.
+
+The scheduler is independent of the Vercel manual-monitor flag: pause individual
+strategies or unschedule the cron job to stop background scanning. The UI states
+that the dedicated preview is scheduled, not that every scheduled run succeeded.

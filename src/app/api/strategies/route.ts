@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { parseSavedDraft, type SavedStrategy, type SignalEvent } from "../../savedStrategy";
 import { parseStrategyProposal } from "../../strategyEngine";
-import { authorized,boundedBody,configured,db,json,monitorEnabled,sameOrigin,StoreError } from "./store";
+import { authorized,boundedBody,configured,db,json,monitorEnabled,previewScheduleConfigured,sameOrigin,StoreError } from "./store";
 export const runtime="nodejs";
 const unavailable=()=>json({error:"Preview strategy storage is not configured."},503);
 const unauthorized=()=>json({error:"Owner wallet login required."},401);
@@ -14,7 +14,7 @@ export async function GET(req:NextRequest){
       db<SavedStrategy[]>("infochain_strategies",{wallet:"eq."+wallet,select:"id,name,prompt,proposal,settings,history_limit,enabled,created_at,last_status,checked_at,last_checked_candle,next_check_at",order:"created_at.desc",limit:"8"}),
       db<SignalEvent[]>("infochain_signal_events",{wallet:"eq."+wallet,select:"id,strategy_id,candle_open,close_price,created_at",order:"created_at.desc",limit:"50"})
     ]);
-    return json({configured:true,monitorEnabled:monitorEnabled(),strategies,events});
+    return json({configured:true,monitorEnabled:monitorEnabled(),backgroundScheduled:previewScheduleConfigured(),strategies,events});
   }catch{return failure();}
 }
 export async function POST(req:NextRequest){

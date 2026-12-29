@@ -11,6 +11,8 @@ function dbUrl(){
 }
 export const configured=()=>process.env.VERCEL_ENV==="preview"&&process.env.INFOCHAIN_STRATEGIES_ENABLED==="true"&&!!owner()&&!!process.env.SESSION_SECRET&&!!dbUrl()&&Boolean(process.env.INFOCHAIN_STRATEGIES_SUPABASE_SECRET_KEY?.startsWith("sb_secret_"));
 export const monitorEnabled=()=>configured()&&process.env.INFOCHAIN_MONITOR_ENABLED==="true"&&(process.env.INFOCHAIN_MONITOR_SECRET?.length??0)>=32;
+// Schedule installation is known only for the isolated pilot; this is not a live health probe.
+export const previewScheduleConfigured=()=>monitorEnabled()&&dbUrl()==="https://kgwfpqqltxfinkwfddil.supabase.co";
 export function authorized(req:NextRequest){
   const wallet=session(req.cookies.get("ic")?.value)?.toLowerCase();
   return wallet&&wallet===owner()?wallet:null;

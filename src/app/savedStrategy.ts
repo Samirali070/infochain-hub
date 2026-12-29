@@ -1,5 +1,5 @@
-import type { StrategyProposal } from "./strategyEngine";
-import type { ScanLimit } from "./marketScanner";
+import type { StrategyProposal } from "./strategyEngine.ts";
+import type { ScanLimit } from "./marketScanner.ts";
 
 export type DraftSettings={amount:string;leverage:string;stopLoss:string;slippage:string;noStop:boolean};
 export type SavedStrategy={id:string;name:string;prompt:string;proposal:StrategyProposal;settings:DraftSettings;history_limit:ScanLimit;enabled:boolean;created_at:string;last_status:"NOT_CHECKED"|"MATCH"|"WAIT"|"UNAVAILABLE";checked_at:string|null;last_checked_candle:number|null;next_check_at:string};
