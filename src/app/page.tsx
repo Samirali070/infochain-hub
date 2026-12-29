@@ -3207,13 +3207,11 @@ export default function App() {
               </div>
                 </div>
               )}
-              <Portfolio address={walletConnected ? walletAddress : ""} />
-              <GmxPanel address={walletConnected ? walletAddress : ""} />
               {/* Dual-Mode Kill Switch */}
               <div className="border border-red-900/70 bg-[#120b0d] p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold tracking-[0.14em] text-red-300">
-                    ON-CHAIN KILL SWITCH // {killSwitchRevoked ? 'ENGAGED' : 'ARMED'}
+                    ON-CHAIN KILL SWITCH // {chainState?.killed ? 'ENGAGED' : killSwitchRevoked ? 'REQUESTED' : 'ARMED'}
                   </span>
                   <span className="text-[9px] text-zinc-400">
                     Arbitrum Sepolia
@@ -3224,25 +3222,27 @@ export default function App() {
                     onClick={handleReauthorizeKeys}
                     className="w-full py-2.5 border border-emerald-700 bg-emerald-950/40 hover:bg-emerald-900/50 text-[10px] font-bold tracking-[0.14em] text-emerald-200"
                   >
-                    {t.terminal.reauthBtn}
+                    RESUME POLICY
                   </button>
                 ) : (
-                  <div className="grid grid-cols-1  gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() => handleKillSwitch('soft')}
                       className="py-2.5 px-2 border border-red-800 bg-red-950/50 hover:bg-red-900/60 text-[9px] font-bold tracking-wider text-red-200"
                     >
-                      {t.terminal.softKill}
+                      STOP NEW TRADES
                     </button>
                     <button
                       onClick={() => handleKillSwitch('hard')}
                       className="py-2.5 px-2 border border-red-600 bg-red-900/50 hover:bg-red-800/70 text-[9px] font-bold tracking-wider text-white"
                     >
-                      {t.terminal.hardKill}
+                      STOP + REQUEST CLOSES
                     </button>
                   </div>
                 )}
               </div>
+              <Portfolio address={walletConnected ? walletAddress : ""} />
+              <GmxPanel address={walletConnected ? walletAddress : ""} />
             </aside>
           </div>
         )}

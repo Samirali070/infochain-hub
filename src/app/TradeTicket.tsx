@@ -20,6 +20,7 @@ export default function TradeTicket({
   const [stopLoss, setStopLoss] = useState("");
   const [takeProfit, setTakeProfit] = useState("");
   const [limitPrice, setLimitPrice] = useState("");
+  const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [price, setPrice] = useState(0);
   const [minColFactor, setMinColFactor] = useState(0.005);
   const [balance, setBalance] = useState<number | null>(null);
@@ -79,7 +80,7 @@ export default function TradeTicket({
         if (isLong && price > 0 && tpNum <= price) throw new Error("LONG Take Profit must be above mark price.");
         if (!isLong && price > 0 && tpNum >= price) throw new Error("SHORT Take Profit must be below mark price.");
       }
-      const limNum = limitPrice.trim() ? Number(limitPrice) : undefined;
+      const limNum = orderType === "limit" ? Number(limitPrice) : undefined;
       if (limNum !== undefined && (!Number.isFinite(limNum) || limNum <= 0)) throw new Error("Invalid Limit price.");
       if (limNum && (slNum || tpNum)) {
         throw new Error("Place the limit entry first, then set SL/TP after execution.");
@@ -101,22 +102,22 @@ export default function TradeTicket({
   }
 
   const tab = (on: boolean, color = "bg-zinc-800 text-white") =>
-    `py-2 font-bold tracking-wider border border-zinc-800 ${on ? color : "text-zinc-500"}`;
+    `py-2.5 rounded font-bold tracking-wider border transition-colors disabled:opacity-50 ${on ? `border-zinc-600 ${color}` : "border-zinc-800 text-zinc-400 hover:border-zinc-600"}`;
 
   return (
     <div className="w-full min-w-0 font-mono">
-      <div className="w-full border border-zinc-800 bg-[#0d1015] p-3 space-y-3 text-[10px]">
+      <div className="w-full border border-zinc-800 bg-[#0d1015] rounded-md p-3 space-y-3 text-[11px]">
         <div className="font-bold tracking-[0.14em] text-zinc-200">
           INFOCHAIN TRADE // GMX TESTNET
         </div>
-        <div className="grid grid-cols-3">
+        <div className="grid grid-cols-3 gap-1">
           {(["BTC", "ETH", "LINK"] as const).map((n) => (
             <button key={n} disabled={busy} onClick={() => { setName(n); onMarketChange?.(n); }} className={tab(name === n)}>
               {n}/USD
             </button>
           ))}
         </div>
-        <div className="grid grid-cols-2">
+        <div className="grid grid-cols-2 gap-1">
           <button
             disabled={busy}
             onClick={() => setLong(true)}
@@ -132,14 +133,19 @@ export default function TradeTicket({
             SHORT
           </button>
         </div>
-        <label className="block text-zinc-500">
-          <span className="flex justify-between">
+        <div className="grid grid-cols-2 gap-1" aria-label="Order type">
+          {(["market","limit"] as const).map(type => <button key={type} type="button" disabled={busy} onClick={()=>{setOrderType(type); if(type==="limit"){setStopLoss("");setTakeProfit("");} else setLimitPrice("");}} className={tab(orderType===type)}>{type.toUpperCase()}</button>)}
+        </div>
+        <label className="block text-zinc-400">
+          <span className="flex justify-between gap-2">
             <span>MARGIN (USDC.SG)</span>
             <span>BALANCE {balance === null ? "-" : balance.toFixed(2)}</span>
           </span>
           <input
             type="number"
-            min="1"
+            min="0.01"
+            step="0.01"
+            disabled={busy}
             value={margin}
             onChange={(e) => setMargin(e.target.value)}
             className="mt-1 w-full border border-zinc-800 bg-black px-2 py-2 text-sm text-white"
@@ -155,13 +161,16 @@ export default function TradeTicket({
             min={1}
             max={max}
             value={lev}
+            disabled={busy}
             onChange={(e) => setLeverage(Number(e.target.value))}
             className="w-full accent-cyan-300"
           />
         </label>
-        <label className="block text-zinc-500">
-          <span className="flex justify-between">
-            <span>STOP LOSS (OPTIONAL, USD)</span>
+        {orderType === "market" ? <div className="space-y-2">
+          <div className="text-zinc-400">SL / TP <span className="text-zinc-500">(optional)</span></div>
+          <div className="grid grid-cols-2 gap-2">        <label className="block min-w-0 text-zinc-400">
+          <span className="flex flex-wrap justify-between gap-1">
+            <span>Stop loss ($)</span>
             <span className="text-zinc-600">{isLong ? "< mark" : "> mark"}</span>
           </span>
           <input
@@ -169,14 +178,15 @@ export default function TradeTicket({
             min="0"
             step="any"
             placeholder={price ? (isLong ? (price * 0.95).toFixed(2) : (price * 1.05).toFixed(2)) : "Optional"}
+            disabled={busy}
             value={stopLoss}
             onChange={(e) => setStopLoss(e.target.value)}
             className="mt-1 w-full border border-zinc-800 bg-black px-2 py-1.5 text-sm text-white"
           />
         </label>
-                <label className="block text-zinc-500">
-          <span className="flex justify-between">
-            <span>TAKE PROFIT (OPTIONAL, USD)</span>
+                <label className="block min-w-0 text-zinc-400">
+          <span className="flex flex-wrap justify-between gap-1">
+            <span>Take profit ($)</span>
             <span className="text-zinc-600">{isLong ? "> mark" : "< mark"}</span>
           </span>
           <input
@@ -184,26 +194,29 @@ export default function TradeTicket({
             min="0"
             step="any"
             placeholder={price ? (isLong ? (price * 1.1).toFixed(2) : (price * 0.9).toFixed(2)) : "Optional"}
+            disabled={busy}
             value={takeProfit}
             onChange={(e) => setTakeProfit(e.target.value)}
             className="mt-1 w-full border border-zinc-800 bg-black px-2 py-1.5 text-sm text-white"
           />
         </label>
-        <label className="block text-zinc-500">
+</div></div> : <div className="space-y-2">        <label className="block text-zinc-500">
           <span className="flex justify-between">
-            <span>LIMIT ENTRY (OPTIONAL, USD)</span>
-            <span className="text-zinc-600">blank = market</span>
+            <span>LIMIT ENTRY PRICE ($)</span>
+            <span className="text-zinc-600">Required</span>
           </span>
           <input
             type="number"
             min="0"
             step="any"
             placeholder={price ? price.toFixed(2) : "Market"}
+            disabled={busy}
             value={limitPrice}
             onChange={(e) => setLimitPrice(e.target.value)}
             className="mt-1 w-full border border-zinc-800 bg-black px-2 py-1.5 text-sm text-white"
           />
         </label>
+<p className="text-amber-300 text-[10px]">Set SL/TP after your limit order executes. GMX may restrict cancellation on testnet.</p></div>}
         <div className="space-y-1 border-t border-zinc-800 pt-2">
           {[
             ["MARK PRICE", price ? money(price) : "..."],
@@ -222,15 +235,15 @@ export default function TradeTicket({
           ))}
         </div>
         <button
-          disabled={busy || !address || !price || usd <= 0}
+          disabled={busy || !address || !price || usd <= 0 || (orderType === "limit" && !(Number(limitPrice)>0))}
           onClick={open}
-          className={`w-full py-2.5 border font-bold tracking-[0.14em] disabled:opacity-40 ${
+          className={`w-full py-3 rounded border font-bold tracking-[0.14em] disabled:opacity-40 ${
             isLong
               ? "border-emerald-700 bg-emerald-950/50 text-emerald-200"
               : "border-red-700 bg-red-950/50 text-red-200"
           }`}
         >
-          {!address ? "CONNECT WALLET" : `OPEN ${isLong ? "LONG" : "SHORT"} ${name}`}
+          {!address ? "CONNECT WALLET" : `${orderType === "limit" ? "PLACE LIMIT" : "OPEN"} ${isLong ? "LONG" : "SHORT"} ${name}`}
         </button>
         {status && <p className="text-zinc-400 break-words" role="status">{status}</p>}
         {txHash && <a className="text-cyan-300 underline" href={`https://sepolia.arbiscan.io/tx/${txHash}`} target="_blank" rel="noreferrer">VIEW TRANSACTION</a>}

@@ -1,7 +1,7 @@
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 import { chainAllows } from "./chain";
 import { estimateEntryLiquidation, validateTriggers } from "./triggerValidation";
-import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits } from "ethers";
+import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits, type JsonRpcSigner } from "ethers";
 
 export const sdk = new GmxApiSdk({ chainId: 421614 });
 const ROUTER = "0x3Fb6d5429612588510341eA60AacC282dB264295";
@@ -19,6 +19,8 @@ const ERC20 = [
   "function approve(address,uint256) returns (bool)",
 ];
 const gas = () => ({ maxFeePerGas: parseUnits("0.5", "gwei"), maxPriorityFeePerGas: parseUnits("0.03", "gwei") });
+import { exactCents, isFreshQuote, priceBound } from "./aiReview";
+import { localProposalChecks, type TradingIntent, type ProposalPolicy } from "./aiIntent";
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export type Position = { indexName: string; marketAddress: string; collateralTokenAddress: string; isLong: boolean; sizeInUsd: bigint | string; markPrice: bigint | string; liquidationPrice?: bigint | string | number };
@@ -56,7 +58,7 @@ export async function marketInfo(name: "BTC" | "ETH" | "LINK") {
 
 export async function usdcBalance(user: string) {
   const { usdc } = await marketInfo("BTC");
-  const signer = await wallet();
+  const signer = await strictSigner(user);
   return Number(await new Contract(usdc.address, ERC20, signer).balanceOf(user)) / 10 ** usdc.decimals;
 }
 
@@ -150,7 +152,10 @@ async function send(user: string, ...orders: Order[]) {
 }
 
 async function sendUnchecked(user: string, ...orders: Order[]) {
-  const signer = await wallet();
+  return sendWithSigner(user, await wallet(), orders);
+}
+
+async function sendWithSigner(user: string, signer: JsonRpcSigner, orders: Order[], beforeSend?: () => Promise<void>) {
   const from = await signer.getAddress();
 
   if (!same(from, user)) {
@@ -174,6 +179,7 @@ async function sendUnchecked(user: string, ...orders: Order[]) {
     }
     let broadcast = false;
     try {
+      if (beforeSend) await beforeSend();
       const tx = await router.multicall(calls, { value: fee * BigInt(orders.length), ...gas() });
       broadcast = true;
       // Once broadcast, never retry a transaction on a receipt/wait error.
@@ -189,7 +195,7 @@ async function sendUnchecked(user: string, ...orders: Order[]) {
       }
       return { hash: tx.hash as string, receiptConfirmed };
     } catch (e) {
-      if (broadcast) throw e;
+      if (broadcast || beforeSend) throw e;
       const data = String((e as { data?: string }).data ?? "");
       if (!data.startsWith("0x5dac504d")) throw e;
       fee = (BigInt("0x" + data.slice(10, 74)) * BigInt(13)) / BigInt(10);
@@ -358,4 +364,119 @@ export async function setTriggers(p: Position, user: string, sl: number, tp: num
   if (!orders.length) throw new Error("Enter SL and/or TP.");
   const submission = await send(user, ...orders);
   if (!submission.receiptConfirmed) throw new Error(`Transaction submitted; receipt unverified. Check ${submission.hash} before retrying.`);
+}
+
+// Strict AI pilot: no auto network switching, no mainnet price fallback.
+export type PerpIntent = Extract<TradingIntent, { action: "OPEN_PERP" }>;
+async function strictSigner(user: string) {
+  const eth = window.ethereum;
+  if (!eth || !/^0x[0-9a-f]{40}$/i.test(user)) throw new Error("Connect your testnet wallet.");
+  const accounts = await eth.request({ method: "eth_accounts" });
+  if (!accounts[0] || !same(accounts[0], user) || await eth.request({ method: "eth_chainId" }) !== "0x66eee") throw new Error("Wallet or network changed.");
+  const provider = new BrowserProvider(eth);
+  const signer = await provider.getSigner(user);
+  if (!same(await signer.getAddress(), user)) throw new Error("Wallet changed.");
+  return signer;
+}
+export async function reviewAiPerp(user: string, intent: PerpIntent, policy: ProposalPolicy) {
+  if (localProposalChecks(intent, policy).some(c => !c.passed)) throw new Error("Local guardrails block this proposal.");
+  if (!exactCents(intent.collateral_usdc) || !exactCents(intent.collateral_usdc * intent.leverage) ||
+    (intent.stop_loss !== null && !exactCents(intent.stop_loss))) throw new Error("Use exact cent precision for collateral, size and stop price.");
+  if (!["BTC-USD", "ETH-USD", "LINK-USD"].includes(intent.pair) || intent.route !== "GMX_V2" || intent.margin_mode !== "ISOLATED") throw new Error("Unsupported testnet order.");
+  const signer = await strictSigner(user);
+  if (!(await chainAllows(user, intent.collateral_usdc, intent.leverage))) throw new Error("On-chain limits or kill switch block this order.");
+  const [markets,tokens,prices,positions,orders] = await Promise.all([sdk.fetchMarkets(),sdk.fetchTokens(),sdk.fetchTokenPrices({signal:AbortSignal.timeout(8000)}),sdk.fetchPositionsInfo({address:user}),sdk.fetchOrders({address:user})]);
+  const market = markets.find(m => m.symbol.startsWith(intent.pair.split("-")[0] + "/USD") && m.symbol.includes("USDC.SG"));
+  const index = tokens.find(t => market && same(t.address, market.indexTokenAddress));
+  const collateral = tokens.find(t => t.symbol === "USDC.SG");
+  if (!market || !index || !collateral) throw new Error("GMX testnet market unavailable.");
+  const stamp = prices.originTs < 1e12 ? prices.originTs * 1000 : prices.originTs;
+  if (!isFreshQuote(stamp)) throw new Error("GMX oracle data is stale.");
+  const oracle = Object.entries(prices.prices).find(([key]) => same(key,index.address))?.[1];
+  if (!oracle) throw new Error("GMX oracle price unavailable.");
+  const isLong = intent.side === "LONG";
+  const {bound,priceUsd} = priceBound(oracle.minPrice,oracle.maxPrice,index.decimals,policy.maxSlippage,isLong);
+  const low = Number(oracle.minPrice)/1e30, high = Number(oracle.maxPrice)/1e30;
+  const mark = (low + high)/2;
+  const factors = market.leverageTiers?.map(t=>Number(t.minCollateralFactor)/1e30) ?? [];
+  const factor = factors.length ? Math.max(...factors) : NaN;
+  const liquidation = estimateEntryLiquidation(priceUsd,intent.leverage,factor,isLong);
+  if (liquidation === undefined) throw new Error("Liquidation estimate unavailable.");
+  if (intent.stop_loss !== null) validateTriggers(isLong,isLong ? low : high,liquidation,intent.stop_loss,0);
+  if (!Array.isArray(positions) || !Array.isArray(orders)) throw new Error("Account state unavailable.");
+  if (positions.some(p => same(p.marketAddress,market.marketTokenAddress) && p.isLong === isLong && BigInt(p.sizeInUsd)>BigInt(0))) throw new Error("Existing matching position. Review it in Positions instead.");
+  if (orders.some(o => same(o.marketAddress,market.marketTokenAddress) && o.isLong === isLong)) throw new Error("Existing pending or trigger order. Review Open Orders first.");
+  const amount = parseUnits(intent.collateral_usdc.toFixed(2),collateral.decimals);
+  const token = new Contract(collateral.address, ERC20, signer);
+  const [balance,allowance,native] = await Promise.all([token.balanceOf(user) as Promise<bigint>,token.allowance(user,SPENDER) as Promise<bigint>,signer.provider.getBalance(user)]);
+  const minFee = parseUnits(intent.stop_loss === null ? "0.001" : "0.002", "ether");
+  if (balance < amount || native <= minFee) throw new Error("Insufficient testnet collateral or ETH for initial execution fees.");
+  const minSize = Number(market.minPositionSizeUsd ?? NaN)/1e30;
+  const minCol = Number(market.minCollateralUsd ?? NaN)/1e30;
+  if (!Number.isFinite(minSize) || !Number.isFinite(minCol)) throw new Error("Market minimums unavailable.");
+  if (intent.collateral_usdc < minCol || intent.collateral_usdc*intent.leverage < minSize) throw new Error("Below GMX market minimum.");
+  return { market:market.marketTokenAddress, collateral:collateral.address, decimals:index.decimals, amount, mark, liquidation, bound, priceUsd,
+    stamp, checkedAt:Date.now(), balance:Number(balance)/10**collateral.decimals, allowanceReady:allowance>=amount, minFee:Number(minFee)/1e18, low:oracle.minPrice,high:oracle.maxPrice };
+}
+export type AiPerpReview = Awaited<ReturnType<typeof reviewAiPerp>>;
+
+// Browser-local pilot reservation: deliberately conservative; attempted requests
+// count until UTC day change. This is not a wallet-wide on-chain spending cap.
+function reserveAiBudget(user: string, amount: number, policy: ProposalPolicy) {
+  const key = `infochain.ai.reservations.${user.toLowerCase()}`;
+  const day = new Date().toISOString().slice(0,10);
+  const stored = localStorage.getItem(key);
+  const previous = stored ? JSON.parse(stored) as {day:string;spent:number;last:number} : null;
+  if (previous && (!Number.isFinite(previous.spent) || previous.spent < 0 || !Number.isFinite(previous.last))) throw new Error("Local AI reservation data unavailable.");
+  const spent = previous?.day === day ? previous.spent : 0;
+  if (previous && Date.now() - previous.last < 120000) throw new Error("Recent AI order attempt. Check history before retrying (2-minute lock).");
+  if (policy.dailySpent + spent + amount > policy.dailyCap) throw new Error("Local daily AI reservation cap reached.");
+  localStorage.setItem(key, JSON.stringify({day,spent:Number((spent+amount).toFixed(2)),last:Date.now()}));
+}
+async function verifyAiSession(user: string) {
+  const r = await fetch(`/api/ai/proposal?address=${encodeURIComponent(user)}`,{cache:"no-store"});
+  const body = await r.json();
+  if (!r.ok || body.configured !== true || body.authorized !== true || body.executionEnabled !== true) throw new Error("AI execution requires an enabled owner preview session.");
+}
+export async function approveAiCollateral(user:string,intent:PerpIntent,policy:ProposalPolicy) {
+  await verifyAiSession(user);
+  const fresh = await reviewAiPerp(user,intent,policy);
+  if (fresh.allowanceReady) return;
+  const signer = await strictSigner(user);
+  const tx = await new Contract(fresh.collateral,ERC20,signer).approve(SPENDER,fresh.amount,gas());
+  const receipt = await tx.wait();
+  if (receipt?.status !== 1) throw new Error(`Collateral approval not confirmed. Check ${tx.hash} before retrying.`);
+}
+export async function submitAiPerp(user:string,intent:PerpIntent,policy:ProposalPolicy,review:AiPerpReview) {
+  if (!navigator.locks) throw new Error("Browser lock unavailable. Use a supported browser for the pilot.");
+  return navigator.locks.request(`infochain.ai.submit.${user.toLowerCase()}`,{ifAvailable:true},async lock => {
+    if (!lock) throw new Error("Another AI submission is in progress.");
+    const isLong = intent.side === "LONG";
+    const recheck = async () => {
+      await verifyAiSession(user);
+      if (!isFreshQuote(review.stamp) || !isFreshQuote(review.checkedAt)) throw new Error("Review expired. Check live guardrails again.");
+      const fresh = await reviewAiPerp(user,intent,policy);
+      const scale = BigInt(10)**BigInt(review.decimals);
+      if (!same(review.market,fresh.market) || !same(review.collateral,fresh.collateral) || review.decimals !== fresh.decimals || fresh.amount !== review.amount || !fresh.allowanceReady ||
+          (isLong ? fresh.high > review.bound*scale : fresh.low < review.bound*scale) ||
+          (isLong ? review.bound > fresh.bound : review.bound < fresh.bound)) throw new Error("Reviewed price, allowance or market changed. Review again.");
+      if (intent.stop_loss !== null) validateTriggers(isLong,isLong?Number(fresh.low)/1e30:Number(fresh.high)/1e30,review.liquidation,intent.stop_loss,0);
+      await strictSigner(user);
+    };
+    await recheck();
+    const signer = await strictSigner(user);
+    const size = parseUnits((intent.collateral_usdc*intent.leverage).toFixed(2),30);
+    const orders:Order[] = [{market:review.market,collateral:review.collateral,size,worst:review.bound,type:2,isLong,margin:review.amount}];
+    if (intent.stop_loss !== null) {
+      const trigger30 = parseUnits(intent.stop_loss.toFixed(2),30);
+      const scale = BigInt(10)**BigInt(review.decimals);
+      const slip = priceBound(trigger30,trigger30,review.decimals,policy.maxSlippage,!isLong);
+      orders.push({market:review.market,collateral:review.collateral,size,worst:slip.bound,trigger:trigger30/scale,type:6,isLong,margin:BigInt(0)});
+    }
+    let reserved = false;
+    return sendWithSigner(user,signer,orders,async () => {
+      await recheck();
+      if (!reserved) { reserveAiBudget(user,intent.collateral_usdc,policy);reserved=true; }
+    });
+  });
 }

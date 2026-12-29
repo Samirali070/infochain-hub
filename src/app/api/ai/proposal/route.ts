@@ -13,14 +13,17 @@ const fail = (error: string, status: number) => json({ error }, status);
 function configured() {
   // Preview-only owner pilot; never automatically enable paid calls or production.
   return process.env.VERCEL_ENV !== "production" && process.env.INFOCHAIN_AI_ENABLED === "true" &&
-    Boolean(process.env.GEMINI_API_KEY) && /^0x[0-9a-f]{40}$/i.test(process.env.OWNER_ADDRESS ?? "");
+    Boolean(process.env.GEMINI_API_KEY) && Boolean(process.env.SESSION_SECRET) && /^0x[0-9a-f]{40}$/i.test(process.env.OWNER_ADDRESS ?? "");
 }
 function ownerSession(req: NextRequest) {
   const user = session(req.cookies.get("ic")?.value);
   return user && user === process.env.OWNER_ADDRESS?.toLowerCase() ? user : null;
 }
 export async function GET(req: NextRequest) {
-  return json({ configured: configured(), authorized: Boolean(ownerSession(req)), model: GEMINI_MODEL });
+  const address = req.nextUrl.searchParams.get("address");
+  const owner = ownerSession(req);
+  const authorized = Boolean(owner && (!address || owner === address.toLowerCase()));
+  return json({ configured: configured(), authorized, executionEnabled: configured() && authorized && process.env.INFOCHAIN_AI_EXECUTION_ENABLED === "true", model: GEMINI_MODEL });
 }
 async function readBounded(req: NextRequest): Promise<unknown> {
   const reader = req.body?.getReader();
