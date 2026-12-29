@@ -338,18 +338,6 @@ const ALL_DEXS = ['UNISWAP V3', 'COWSWAP', '1INCH', 'CURVE', 'GMX V2'];
 const ALL_PAIRS = ['ETH/USDC', 'WBTC/USDC', 'LINK/USDC', 'ARB/USDC'];
 
 
-type SimulatedPosition = {
-  id: string;
-  pair: string;
-  baseSymbol: string;
-  side: "LONG" | "SHORT";
-  collateralUsd: number;
-  leverage: number;
-  entryPrice: number;
-  stopLoss: number | null;
-  openedAt: string;
-  agentName: string;
-};
 
 type AuditEntry = {
   id: string;
@@ -384,53 +372,7 @@ const GMX_MARKET_LABELS: Partial<Record<string, string>> = {
   'ARB-USD': 'ARB/USD [ARB-USDC]'
 };
 
-const INITIAL_POSITIONS: SimulatedPosition[] = [
-  {
-    id: 'pos-seed-eth',
-    pair: 'ETH-USD',
-    baseSymbol: 'ETH',
-    side: 'LONG',
-    collateralUsd: 250,
-    leverage: 3,
-    entryPrice: 2785,
-    stopLoss: 2650,
-    openedAt: '14:12:08',
-    agentName: 'Delta ETH 3x'
-  }
-];
 
-const INITIAL_LOGS = [
-  {
-    id: 'log-1',
-    timestamp: '14:12:08',
-    promptHash: '0x94a2...e1c8',
-    modelId: 'local-regex-sim',
-    intent:
-      '[Delta ETH 3x] OPEN_PERP LONG ETH-USD 3x ($250, SL:2650) [GMX_V2]',
-    status: 'PASSED',
-    txHash: '0x71c4...492b'
-  },
-  {
-    id: 'log-2',
-    timestamp: '13:45:22',
-    promptHash: '0x52f9...8b04',
-    modelId: 'local-regex-sim',
-    intent:
-      '[Nordic Dip Buyer] SWAP $350 USDC → ETH (UNISWAP V3)',
-    status: 'PASSED',
-    txHash: '0x3a91...d01f'
-  },
-  {
-    id: 'log-3',
-    timestamp: '12:18:55',
-    promptHash: '0x11d0...a43c',
-    modelId: 'local-regex-sim',
-    intent:
-      '[Risky 10x Tester] OPEN_PERP LONG ETH-USD 10x ($600, SL:NONE) [GMX_V2]',
-    status: 'BLOCKED [EXCEEDS_MAX_TRADE_CAP]',
-    txHash: '—'
-  }
-];
 
 const HOSTING_OPTIONS = [
   {
@@ -617,16 +559,6 @@ const formatHexWeiToEth = (hex: string) => {
   }
 };
 
-const mockHash = (input: unknown) => {
-  let h = 2166136261;
-  const str = String(input || '');
-  for (let i = 0; i < str.length; i += 1) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const hex = (h >>> 0).toString(16).padStart(8, '0');
-  return `0x${hex.slice(0, 4)}...${hex.slice(4, 8)}`;
-};
 
 const nowTime = () => {
   try {
@@ -1120,9 +1052,6 @@ export default function App() {
   const [walletChainId, setWalletChainId] = useState('');
   const [walletBalanceEth, setWalletBalanceEth] = useState<string | null>(null);
   const [killSwitchRevoked, setKillSwitchRevoked] = useState(false);
-  const [openPositions, setOpenPositions] = useState<SimulatedPosition[]>(
-    Array.isArray(persisted?.openPositions) ? persisted.openPositions : INITIAL_POSITIONS
-  );
   const [executionMode, setExecutionMode] = useState('ask'); // 'ask' | 'auto'
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
 
@@ -1207,9 +1136,11 @@ export default function App() {
 
   // Audit & Toast State
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>(
-    Array.isArray(persisted?.auditLogs) && persisted.auditLogs.length > 0
-      ? persisted.auditLogs
-      : INITIAL_LOGS
+    Array.isArray(persisted?.auditLogs)
+      ? (persisted.auditLogs as AuditEntry[]).filter(
+          (l) => !['log-1', 'log-2', 'log-3'].includes(String(l?.id ?? ''))
+        )
+      : []
   );
   const [toast, setToast] = useState<{ message: string; tone: string; id: number } | null>(null);
 
@@ -1350,7 +1281,6 @@ export default function App() {
           enabledDexs,
           allowedPairs,
           auditLogs: auditLogs.slice(0, 100),
-          openPositions,
           customTemplates
         })
       );
@@ -1369,7 +1299,6 @@ export default function App() {
     enabledDexs,
     allowedPairs,
     auditLogs,
-    openPositions,
     customTemplates
   ]);
 
@@ -1590,29 +1519,7 @@ export default function App() {
   }, [commandMode, effectiveIntent, gmxPrices, gmxOrderMode, maxSlippageCap]);
 
   // Open GMX v2 positions with real-time oracle PnL & ROE
-  const positionsWithPnl = useMemo(() => {
-    return openPositions.map((pos) => {
-      const markPrice = gmxPrices[pos.baseSymbol] ?? pos.entryPrice;
-      const sizeDeltaUsd = pos.collateralUsd * pos.leverage;
-      const deltaPct = pos.entryPrice > 0 ? (markPrice - pos.entryPrice) / pos.entryPrice : 0;
-      const pnlUsd = pos.side === 'LONG' ? sizeDeltaUsd * deltaPct : sizeDeltaUsd * -deltaPct;
-      const roePct = pos.collateralUsd > 0 ? (pnlUsd / pos.collateralUsd) * 100 : 0;
-      const liqPrice =
-        pos.leverage <= 1 && pos.side === 'LONG'
-          ? 0
-          : pos.side === 'LONG'
-          ? pos.entryPrice * Math.max(0, 1 - 1 / pos.leverage + 0.006)
-          : pos.entryPrice * (1 + 1 / pos.leverage - 0.006);
-      const isLiq = liqPrice > 0 && (pos.side === 'LONG' ? markPrice <= liqPrice : markPrice >= liqPrice);
-      return { ...pos, markPrice, sizeDeltaUsd, liqPrice, isLiq,
-        pnlUsd: isLiq ? -pos.collateralUsd : pnlUsd, roePct: isLiq ? -100 : roePct };
-    });
-  }, [openPositions, gmxPrices]);
 
-  const totalUnrealizedPnl = useMemo(
-    () => positionsWithPnl.reduce((acc, p) => acc + p.pnlUsd, 0),
-    [positionsWithPnl]
-  );
 
   // Filtered audit logs
   const filteredAuditLogs = useMemo(() => {
@@ -2161,38 +2068,33 @@ export default function App() {
       .finally(() => setChainPending(false));
     setKillSwitchRevoked(true);
     setConfirmModalOpen(false);
-    const closedCount = openPositions.length;
     if (mode === 'hard') {
-      setOpenPositions([]);
-      notify(
-        `HARD KILL: Simulated closing ${closedCount} GMX perp(s) & revoked all session keys.`,
-        'red'
-      );
+      notify('HARD KILL requested on-chain — confirm in MetaMask to stop and close GMX positions.', 'red');
       setAuditLogs((prev) => [
         {
           id: `log-${Date.now()}`,
           timestamp: nowTime(),
-          promptHash: '0xHARD...KILL',
+          promptHash: '—',
           modelId: 'policy-contract',
-          intent: `HARD_KILL // Closed ${closedCount} GMX v2 perp(s) to USDC + removeSubaccount()`,
+          intent: 'HARD_KILL // Requested on-chain stop + closeAll() on GMX v2',
           status: 'REVOKED [HARD KILL]',
-          txHash: mockHash(`hard-${Date.now()}`)
+          txHash: '—'
         },
         ...prev
       ]);
       return;
     }
 
-    notify('SOFT KILL: Session keys revoked. Open GMX positions left untouched.', 'red');
+    notify('SOFT KILL requested on-chain — confirm in MetaMask. Open GMX positions left untouched.', 'red');
     setAuditLogs((prev) => [
       {
         id: `log-${Date.now()}`,
         timestamp: nowTime(),
-        promptHash: '0xSOFT...KILL',
+        promptHash: '—',
         modelId: 'policy-contract',
-        intent: 'SOFT_KILL // Revoked ERC-4337 session keys (perps remain open)',
+        intent: 'SOFT_KILL // Requested on-chain stop (GMX positions remain open)',
         status: 'REVOKED [SOFT KILL]',
-        txHash: mockHash(`soft-${Date.now()}`)
+        txHash: '—'
       },
       ...prev
     ]);
@@ -2215,66 +2117,27 @@ export default function App() {
       {
         id: `log-${Date.now()}`,
         timestamp: nowTime(),
-        promptHash: '0xAUTH...KEYS',
+        promptHash: '—',
         modelId: 'erc4337-kernel',
         intent: `REAUTH_KEYS // Max $${maxTradeCap} · ${maxLeverageCap}x max · SL:${mandatoryStopLoss ? 'ON' : 'OFF'}`,
         status: 'PASSED',
-        txHash: mockHash(`reauth-${Date.now()}`)
+        txHash: '—'
       },
       ...prev
     ]);
   };
 
-  const handleClosePosition = (posId: string) => {
-    const pos = positionsWithPnl.find((p) => p.id === posId);
-    if (!pos) return;
-    setOpenPositions((prev) => prev.filter((p) => p.id !== posId));
-    notify(
-      `Closed ${pos.side} ${pos.pair} (${pos.pnlUsd >= 0 ? '+' : ''}${formatUsd(pos.pnlUsd)} uPnL).`,
-      pos.pnlUsd >= 0 ? 'emerald' : 'neutral'
-    );
-    setAuditLogs((prev) => [
-      {
-        id: `log-${Date.now()}`,
-        timestamp: nowTime(),
-        promptHash: mockHash(`close-${pos.id}`),
-        modelId: 'gmx-v2-router',
-        intent: `CLOSE_PERP ${pos.side} ${pos.pair} ${pos.leverage}x (uPnL: ${pos.pnlUsd >= 0 ? '+' : ''}${formatUsd(pos.pnlUsd)})`,
-        status: 'PASSED',
-        txHash: mockHash(`close-tx-${Date.now()}`)
-      },
-      ...prev
-    ]);
-  };
 
   const performExecution = () => {
     setConfirmModalOpen(false);
     const status = policyEvaluation.passed ? 'PASSED' : policyEvaluation.label;
-    const txHash = policyEvaluation.passed ? mockHash(`tx-${Date.now()}`) : '—';
+    const txHash = '—';
 
     if (commandMode === 'perp') {
-      const baseSymbol = (effectiveIntent.pair || 'ETH-USD').split('-')[0] || 'ETH';
-      const entryPrice = gmxPrices[baseSymbol] ?? GMX_FALLBACK_PRICES[baseSymbol] ?? 2800;
-
       if (policyEvaluation.passed) {
         setDailySpent((prev) => prev + (effectiveIntent.collateral_usdc || 0));
-        setOpenPositions((prev) => [
-          {
-            id: `pos-${Date.now()}`,
-            pair: effectiveIntent.pair || 'ETH-USD',
-            baseSymbol,
-            side: effectiveIntent.side === 'SHORT' ? 'SHORT' : 'LONG',
-            collateralUsd: effectiveIntent.collateral_usdc || 250,
-            leverage: Math.max(1, effectiveIntent.leverage || 1),
-            entryPrice,
-            stopLoss: effectiveIntent.stop_loss ?? null,
-            openedAt: nowTime(),
-            agentName: activeAgent.name
-          },
-          ...prev
-        ]);
         notify(
-          `Executed [${activeAgent.name}] ${effectiveIntent.side} ${effectiveIntent.pair} ${effectiveIntent.leverage}x on GMX v2`,
+          `Simulated [${activeAgent.name}] ${effectiveIntent.side} ${effectiveIntent.pair} ${effectiveIntent.leverage}x (no on-chain trade)`,
           'emerald'
         );
       } else {
@@ -2285,9 +2148,9 @@ export default function App() {
         {
           id: `log-${Date.now()}`,
           timestamp: nowTime(),
-          promptHash: mockHash(prompt + Date.now()),
+          promptHash: '—',
           modelId: activeModelId,
-          intent: `[${activeAgent.name}] OPEN_PERP ${effectiveIntent.side} ${effectiveIntent.pair} ${effectiveIntent.leverage}x ($${effectiveIntent.collateral_usdc}, SL:${effectiveIntent.stop_loss ?? 'NONE'}) [GMX_V2]`,
+          intent: `[SIM] [${activeAgent.name}] OPEN_PERP ${effectiveIntent.side} ${effectiveIntent.pair} ${effectiveIntent.leverage}x ($${effectiveIntent.collateral_usdc}, SL:${effectiveIntent.stop_loss ?? 'NONE'}) [GMX_V2]`,
           status,
           txHash
         },
@@ -2306,7 +2169,7 @@ export default function App() {
     if (policyEvaluation.passed) {
       setDailySpent((prev) => prev + (sp.amount_usd || 0));
       notify(
-        `Executed [${activeAgent.name}] ${effectiveIntent.action} $${sp.amount_usd} ${sp.input_token} → ${sp.output_token}`,
+        `Simulated [${activeAgent.name}] ${effectiveIntent.action} $${sp.amount_usd} ${sp.input_token} → ${sp.output_token} (no on-chain trade)`,
         'emerald'
       );
     } else {
@@ -2317,9 +2180,9 @@ export default function App() {
       {
         id: `log-${Date.now()}`,
         timestamp: nowTime(),
-        promptHash: mockHash(prompt + Date.now()),
+        promptHash: '—',
         modelId: activeModelId,
-        intent: `[${activeAgent.name}] ${effectiveIntent.action} $${sp.amount_usd} ${sp.input_token} → ${sp.output_token} (${sp.route})`,
+        intent: `[SIM] [${activeAgent.name}] ${effectiveIntent.action} $${sp.amount_usd} ${sp.input_token} → ${sp.output_token} (${sp.route})`,
         status,
         txHash
       },
@@ -2433,12 +2296,11 @@ export default function App() {
     setMandatoryStopLoss(true);
     setEnabledDexs(['UNISWAP V3', 'COWSWAP', '1INCH', 'GMX V2']);
     setAllowedPairs(['ETH/USDC', 'WBTC/USDC', 'LINK/USDC']);
-    setAuditLogs(INITIAL_LOGS);
+    setAuditLogs([]);
     setCustomTemplates([]);
     setLlmIntentOverride(null);
     setKillSwitchRevoked(false);
     refreshChain(true);
-    setOpenPositions(INITIAL_POSITIONS);
     setConfirmModalOpen(false);
     try {
       window.localStorage.removeItem(STORAGE_KEY);
@@ -2446,7 +2308,7 @@ export default function App() {
     } catch {
       // Ignore sandbox storage restrictions
     }
-    notify('Reset saved agents, guardrails, positions & audit logs to defaults.');
+    notify('Reset saved agents, guardrails & local logs to defaults.');
   };
 
   const activeChainLabel =
@@ -3053,10 +2915,10 @@ export default function App() {
               </div>
               <div className="border border-zinc-800 bg-[#0d1015]">
                 <div className="flex border-b border-zinc-800 text-[10px] tracking-[0.14em]">
-                  {['agents', 'positions'].map((id) => (
+                  {['agents'].map((id) => (
                     <button key={id} onClick={() => setDockTab(id)}
                       className={`px-4 py-2 uppercase border-b-2 ${dockTab === id ? 'border-white text-white' : 'border-transparent text-zinc-500'}`}>
-                      {id}{id === 'positions' ? ` (${positionsWithPnl.length})` : ''}
+                      {id}
                     </button>
                   ))}
                 </div>
@@ -3242,80 +3104,7 @@ export default function App() {
                   )}
 </div>
                     </div>
-                  ) : (
-                    <div>
-                      {/* Open GMX v2 Positions Tracker */}
-              <div className="border border-zinc-800 bg-[#0d1015] p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold tracking-[0.14em] text-white">
-                    OPEN GMX v2 POSITIONS ({positionsWithPnl.length})
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold ${
-                      totalUnrealizedPnl >= 0 ? 'text-emerald-400' : 'text-red-400'
-                    }`}
-                  >
-                    uPnL: {totalUnrealizedPnl >= 0 ? '+' : ''}
-                    {formatUsd(totalUnrealizedPnl)}
-                  </span>
-                </div>
-
-                {positionsWithPnl.length === 0 ? (
-                  <div className="border border-zinc-800 bg-[#07090c] p-3 text-[10px] text-zinc-500 text-center">
-                    No open perpetual positions. Select a PERP agent and execute to simulate one.
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {positionsWithPnl.map((pos) => (
-                      <div
-                        key={pos.id}
-                        className="border border-zinc-800 bg-[#07090c] p-2.5 space-y-1.5 text-[10px]"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`font-bold ${
-                                pos.side === 'LONG' ? 'text-emerald-400' : 'text-red-400'
-                              }`}
-                            >
-                              {pos.side}
-                            </span>
-                            <span className="font-bold text-white">{pos.pair}</span>
-                            <span className="text-zinc-500">{pos.leverage}x</span>
-                            {pos.isLiq && <span className="text-red-400 font-bold">LIQUIDATED</span>}
-                          </div>
-                          <button
-                            onClick={() => handleClosePosition(pos.id)}
-                            className="px-2 py-0.5 border border-zinc-700 hover:border-red-600 text-[9px] text-zinc-300 hover:text-red-200"
-                          >
-                            CLOSE
-                          </button>
-                        </div>
-                        <div className="flex flex-wrap justify-between gap-2 text-[9px] text-zinc-400">
-                          <span>Entry ${formatCleanNumber(pos.entryPrice)}</span>
-                          <span>Mark ${formatCleanNumber(pos.markPrice)}</span>
-                          <span>
-                            Liq{' '}
-                            {pos.liqPrice === 0
-                              ? 'NONE'
-                              : `$${formatCleanNumber(pos.liqPrice)}`}
-                          </span>
-                          <span
-                            className={`font-bold ${
-                              pos.pnlUsd >= 0 ? 'text-emerald-400' : 'text-red-400'
-                            }`}
-                          >
-                            {pos.pnlUsd >= 0 ? '+' : ''}
-                            {formatUsd(pos.pnlUsd)} ({pos.roePct.toFixed(1)}%)
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-                    </div>
-                  )}
+                  ) : null}
                 </div>
               </div>
               <TradeHistory key={walletAddress} address={walletConnected ? walletAddress : ""} />
@@ -3498,7 +3287,7 @@ export default function App() {
                     ON-CHAIN KILL SWITCH // {killSwitchRevoked ? 'ENGAGED' : 'ARMED'}
                   </span>
                   <span className="text-[9px] text-zinc-400">
-                    {openPositions.length} open perp(s)
+                    Arbitrum Sepolia
                   </span>
                 </div>
                 {killSwitchRevoked ? (
