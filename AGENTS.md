@@ -27,3 +27,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - After each functional change run `npx next typegen` if route types are absent, `npx tsc --noEmit`, `npm run build`, and relevant automated tests. Run `node --test tests/*.test.mjs` (Node 22.18+ / 24 with native TypeScript stripping).
 - Keep BETA_STATUS.md accurate; distinguish source inspection, automated checks, browser tests, and on-chain evidence. Do not present simulated flows as real.
 - Keep production secrets server-only; prefer wallet-scoped authorization and least privilege; verify RLS before enabling persistence.
+
+## Preview strategy persistence
+- Use dedicated preview-only Supabase variables, never fall back to the existing production database. Do not apply schema or enable storage/monitor without verifying RLS, service-role grants and wallet isolation in a dedicated preview environment.
+- Background monitoring is read-only GMX Sepolia candle research. Never sign, submit, approve or mutate a position from the monitor. Do not equate signal matches with an order or guaranteed delivery. Preserve the checkpoint/event deduplication and conditional claim semantics.

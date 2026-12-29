@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import MarketScanner from "./MarketScanner";
+import SavedStrategies from "./SavedStrategies";
+import type { SavedStrategy } from "./savedStrategy";
 import { SCAN_LIMITS, type ScanLimit } from "./marketScanner";
 import { sdk, reviewAiPerp, approveAiCollateral, submitAiPerp, type AiPerpReview } from "./gmx";
 import { GEMINI_MODEL, localProposalChecks, type ProposalPolicy } from "./aiIntent";
@@ -66,6 +68,17 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   function changeHistoryLimit(value:ScanLimit){if(lock.current||!SCAN_LIMITS.includes(value))return;clearReview();setHistoryLimit(value);setResult(null);setSnapshotAt(null);}
   function editField(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));clearReview();}
 
+  function loadSaved(row:SavedStrategy){
+    if(lock.current||!enabled)return;
+    try{
+      const parsed=parseStrategyProposal(row.proposal);
+      if(!parsed.strategy||!SCAN_LIMITS.includes(row.history_limit))throw new Error("Invalid saved strategy.");
+      clearReview();setError("");setPrompt(row.prompt);setProposal(parsed);setResult(null);setSnapshotAt(null);
+      setHistoryLimit(row.history_limit);
+      const {noStop,...draftFields}=row.settings;
+      setFields(draftFields);setNoStop(noStop);
+    }catch{setError("Saved strategy could not be loaded.");}
+  }
   function edit(value:string){clearReview();setPrompt(value);setProposal(null);setResult(null);setSnapshotAt(null);setError("");}
   async function compile(){
     if(!enabled||lock.current||!prompt.trim())return;
@@ -162,6 +175,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         {!policy.mandatoryStopLoss&&<label className="flex items-center gap-2 text-[10px] text-zinc-400"><input type="checkbox" checked={noStop} disabled={!!busy} onChange={e=>{setNoStop(e.target.checked);clearReview();}}/> Explicitly omit stop loss</label>}
         <p className="text-[10px] text-zinc-400">Caps: {policy.maxTrade} USDC · {policy.maxLeverage}x · {policy.maxSlippage}% slippage. Blank slippage uses the configured cap.</p>
       </div>
+      <SavedStrategies key={address} enabled={enabled} busy={!!busy} draft={strategy&&proposal?{prompt,proposal,history_limit:historyLimit,settings:{...fields,noStop}}:null} onLoad={loadSaved}/>
     </div>
     <div className="lg:col-span-3 space-y-3">
       <div className={panel+" p-4 space-y-3"}>
@@ -180,7 +194,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         <div className="grid grid-cols-3 gap-2">{[["CLOSE",fmt(result.latest.close)+" USD"],["MATCHED BARS",String(result.matches)],["EVALUATED BARS",String(result.history.length)]].map(([key,v])=><div key={key} className="border border-zinc-800 p-3"><div className="text-[9px] text-zinc-400">{key}</div><div className="text-base font-bold text-white">{v}</div></div>)}</div>
         {result.latest.checks.map((c,i)=><div key={i} className="flex justify-between gap-2 text-[11px] border-b border-zinc-800 pb-2"><span className="text-zinc-300">{describe(c.condition)}<span className="block text-zinc-500">Previous {fmt(c.previous)} · Current {fmt(c.current)}</span></span><span className={c.passed?"text-emerald-300":"text-amber-300"}>{c.passed?"MATCH":"WAIT"}</span></div>)}
         <SignalChart result={result}/>
-        <p className="text-[10px] text-zinc-400">GMX Sepolia-configured SDK candle data · last evaluated interval ended {new Date(result.latest.timestamp+frameMs[strategy.timeframe]).toLocaleString()} · snapshot {snapshotAt?new Date(snapshotAt).toLocaleTimeString():"—"}. Newest returned bar excluded conservatively. This is a historical signal scan, not fills, returns, live guardrails or a backtest. Refresh manually; no background watcher.</p>
+        <p className="text-[10px] text-zinc-400">GMX Sepolia-configured SDK candle data · last evaluated interval ended {new Date(result.latest.timestamp+frameMs[strategy.timeframe]).toLocaleString()} · snapshot {snapshotAt?new Date(snapshotAt).toLocaleTimeString():"—"}. Newest returned bar excluded conservatively. This is a historical signal scan, not fills, returns, live guardrails or a backtest. This workspace snapshot refreshes manually; saved strategies have a separate monitor.</p>
       </div>}
       <div className={panel+" p-4 space-y-3"}>
         <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Signal order & guardrails</h2><span className={currentMatch?"text-[10px] text-emerald-300":"text-[10px] text-amber-300"}>{currentMatch?"CURRENT MATCH":"AWAITING CURRENT MATCH"}</span></div>
@@ -197,7 +211,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
           <button className={primary+" w-full"} disabled={!canApprove||!approved||!!busy} onClick={execute}>{busy==="approve"||busy==="submit"?"WALLET ACTION…":review?.quote.allowanceReady?"APPROVE ORDER IN METAMASK":"APPROVE EXACT COLLATERAL IN METAMASK"}</button></>:<p className="text-[11px] text-amber-300">Review only: wallet execution pilot is disabled. No transaction will be sent.</p>}
         {orderError&&<p role="alert" className="text-[11px] text-red-300 break-words">{orderError}</p>}
         {submitted&&<div role="status" className="border border-cyan-800 bg-cyan-950/25 p-3 text-[11px] text-cyan-100">{submitted.receiptConfirmed?"Order transaction confirmed; keeper execution not verified.":"Submitted; receipt not verified. Check before retrying."}<a href={`https://sepolia.arbiscan.io/tx/${submitted.hash}`} target="_blank" rel="noreferrer" className="block underline mt-2">View transaction ↗</a></div>}
-        <p className="text-[10px] text-zinc-400">Manual signal scans only. No background watcher or automatic execution. Historical matches are not backtest returns; a current match alone does not establish a safe or profitable trade.</p>
+        <p className="text-[10px] text-zinc-400">Manual order review only. The saved-strategy monitor records signals but never executes orders. Historical matches are not backtest returns; a current match alone does not establish a safe or profitable trade.</p>
       </div>
     </div>
   </div>;
