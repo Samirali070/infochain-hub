@@ -1,19 +1,64 @@
 "use client";
 import { useEffect, useState } from "react";
-import { BrowserProvider, Contract, parseUnits } from "ethers";
+import { BrowserProvider, Contract, parseUnits, JsonRpcProvider, AbiCoder, keccak256 } from "ethers";
 import { sdk } from "./gmx";
 
 const ROUTER = "0x3Fb6d5429612588510341eA60AacC282dB264295";
 const NAMES: Record<number, string> = { 2: "MARKET OPEN", 3: "LIMIT ENTRY", 4: "MARKET CLOSE", 5: "TAKE PROFIT", 6: "STOP LOSS" };
-type Row = { key: string; label: string; size: number; trigger: number };
+type Row = { key: string; label: string; size: number; trigger: number; cancelDisabled?: boolean };
+
+async function cancellationFlags(types: number[]) {
+  const flags = new Map<number, boolean>();
+  const provider = new JsonRpcProvider(
+    "https://sepolia-rollup.arbitrum.io/rpc"
+  );
+
+  try {
+    const router = new Contract(ROUTER, [
+      "function orderHandler() view returns (address)",
+      "function dataStore() view returns (address)"
+    ], provider);
+
+    const handler = await router.orderHandler();
+    const store = new Contract(
+      await router.dataStore(),
+      ["function getBool(bytes32) view returns (bool)"],
+      provider
+    );
+
+    const abi = AbiCoder.defaultAbiCoder();
+    const base = keccak256(
+      abi.encode(["string"], ["CANCEL_ORDER_FEATURE_DISABLED"])
+    );
+
+    await Promise.all([...new Set(types)].map(async (type) => {
+      const key = keccak256(abi.encode(
+        ["bytes32", "address", "uint256"],
+        [base, handler, type]
+      ));
+      flags.set(type, await store.getBool(key));
+    }));
+  } catch (e) {
+    console.warn("Could not verify GMX cancellation flags", e);
+  } finally {
+    provider.destroy();
+  }
+
+  return flags;
+}
 
 async function loadOrders(address: string): Promise<Row[]> {
   const [orders, markets, tokens] = await Promise.all([sdk.fetchOrders({ address }), sdk.fetchMarkets(), sdk.fetchTokens()]);
+  const flags = await cancellationFlags(
+    (orders as unknown as { orderType: number }[])
+      .map(o => Number(o.orderType))
+  );
   return (orders as unknown as { key: string; orderType: number; marketAddress: string; isLong: boolean; sizeDeltaUsd: bigint; triggerPrice: bigint }[]).map((o) => {
     const market = markets.find((m) => m.marketTokenAddress.toLowerCase() === o.marketAddress.toLowerCase());
     const index = tokens.find((t) => t.address.toLowerCase() === market?.indexTokenAddress.toLowerCase());
     return {
       key: o.key,
+      cancelDisabled: flags.get(Number(o.orderType)),
       label: `${NAMES[o.orderType] ?? "ORDER"} · ${o.isLong ? "LONG" : "SHORT"} ${market?.symbol.split(" ")[0] ?? ""}`,
       size: Number(o.sizeDeltaUsd) / 1e30,
       trigger: index ? Number(o.triggerPrice) / 10 ** (30 - index.decimals) : 0,
@@ -30,7 +75,7 @@ export default function Orders({ address }: { address: string }) {
     if (!address) return;
     let live = true;
     const load = () => loadOrders(address)
-      .then((r) => { if (live) { setRows(r); setStatus(""); } })
+      .then((r) => { if (live) { setRows(r); } })
       .catch(() => live && setStatus("Could not load open orders."));
     load();
     const timer = setInterval(load, 15000);
@@ -65,7 +110,13 @@ export default function Orders({ address }: { address: string }) {
             <div className="font-bold text-white">{o.label}</div>
             <div className="text-zinc-500">${o.size.toFixed(2)} @ ${o.trigger.toLocaleString("en-US", { maximumFractionDigits: 2 })}</div>
           </div>
-          <button disabled={!!busy} onClick={() => cancel(o.key)} className="border border-red-800 bg-red-950/40 px-2 py-1 font-bold text-red-200 disabled:opacity-50">CANCEL</button>
+          <button disabled={!!busy || o.cancelDisabled !== false} onClick={() => cancel(o.key)} className="border border-red-800 bg-red-950/40 px-2 py-1 font-bold text-red-200 disabled:opacity-50">{o.cancelDisabled === true
+      ? "GMX DISABLED"
+      : o.cancelDisabled === undefined
+        ? "UNAVAILABLE"
+        : busy === o.key
+          ? "CANCELLING..."
+          : "CANCEL"}</button>
         </div>
       ))}
       {status && <p className="text-zinc-400 break-words">{status}</p>}
