@@ -11,7 +11,7 @@ export async function GET(req:NextRequest){
   const wallet=authorized(req);if(!wallet)return unauthorized();
   try{
     const [strategies,events]=await Promise.all([
-      db<SavedStrategy[]>("infochain_strategies",{wallet:"eq."+wallet,select:"id,name,prompt,proposal,settings,history_limit,enabled,created_at,last_status,checked_at,last_checked_candle",order:"created_at.desc",limit:"8"}),
+      db<SavedStrategy[]>("infochain_strategies",{wallet:"eq."+wallet,select:"id,name,prompt,proposal,settings,history_limit,enabled,created_at,last_status,checked_at,last_checked_candle,next_check_at",order:"created_at.desc",limit:"8"}),
       db<SignalEvent[]>("infochain_signal_events",{wallet:"eq."+wallet,select:"id,strategy_id,candle_open,close_price,created_at",order:"created_at.desc",limit:"50"})
     ]);
     return json({configured:true,monitorEnabled:monitorEnabled(),strategies,events});

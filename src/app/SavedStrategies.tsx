@@ -34,7 +34,7 @@ export default function SavedStrategies({enabled,busy,draft,onLoad}:{enabled:boo
       const r=await fetch(path,{method,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(65000)});
       const b=await r.json();
       if(!r.ok)throw new Error(b.error||"Strategy action failed.");
-      setMessage(path.endsWith("/monitor")?`Checked ${b.checked} · unavailable ${b.unavailable} · errors ${b.errors} · skipped ${b.skipped}`:"Saved changes.");
+      setMessage(path.endsWith("/monitor")?(b.due===0?"No strategies due yet. Check the next eligible time below.":`Checked ${b.checked} · already checked ${b.alreadyChecked} · unavailable ${b.unavailable} · errors ${b.errors} · skipped ${b.skipped}`):"Saved changes.");
       await refresh();
     }catch(e){setError(e instanceof Error?e.message:"Strategy action failed.");}
     finally{lock.current=false;setWorking(false);}
@@ -54,6 +54,7 @@ export default function SavedStrategies({enabled,busy,draft,onLoad}:{enabled:boo
         <div className="flex justify-between gap-2"><span className="text-xs font-bold break-all">{row.name}</span><span className={row.enabled?"text-[10px] text-emerald-300":"text-[10px] text-zinc-400"}>{row.enabled?"MONITOR ENABLED":"PAUSED"}</span></div>
         <p className="text-[10px] text-zinc-400">{row.proposal.strategy?.market} · {row.proposal.strategy?.timeframe} · {row.proposal.strategy?.direction} · {row.last_status.replaceAll("_"," ")}</p>
         <p className="text-[10px] text-zinc-500">{row.checked_at?"Last checked "+new Date(row.checked_at).toLocaleString():"Not checked yet"}</p>
+        {row.enabled&&<p className="text-[10px] text-zinc-500">Next eligible check {new Date(row.next_check_at).toLocaleString()}</p>}
         <div className="flex flex-wrap gap-1"><button className={btn} disabled={disabled} onClick={()=>onLoad(row)}>LOAD</button><button className={btn} disabled={disabled||(!row.enabled&&!snapshot.monitorEnabled)} onClick={()=>act("/api/strategies","PATCH",{id:row.id,enabled:!row.enabled})}>{row.enabled?"PAUSE":"ENABLE"}</button><button className={btn+" text-red-300"} disabled={disabled||row.enabled} onClick={()=>{if(window.confirm("Delete this paused strategy and its signal history?"))void act("/api/strategies","DELETE",{id:row.id});}}>DELETE</button></div>
       </div>)}
       <div className="flex justify-between items-center gap-2"><h3 className="text-xs font-bold">Signal inbox</h3><button className={btn} disabled={disabled||!snapshot.monitorEnabled||!rows.some(r=>r.enabled)} onClick={()=>act("/api/strategies/monitor","POST")}>CHECK NOW</button></div>

@@ -2,7 +2,7 @@ import type { StrategyProposal } from "./strategyEngine";
 import type { ScanLimit } from "./marketScanner";
 
 export type DraftSettings={amount:string;leverage:string;stopLoss:string;slippage:string;noStop:boolean};
-export type SavedStrategy={id:string;name:string;prompt:string;proposal:StrategyProposal;settings:DraftSettings;history_limit:ScanLimit;enabled:boolean;created_at:string;last_status:"NOT_CHECKED"|"MATCH"|"WAIT"|"UNAVAILABLE";checked_at:string|null;last_checked_candle:number|null};
+export type SavedStrategy={id:string;name:string;prompt:string;proposal:StrategyProposal;settings:DraftSettings;history_limit:ScanLimit;enabled:boolean;created_at:string;last_status:"NOT_CHECKED"|"MATCH"|"WAIT"|"UNAVAILABLE";checked_at:string|null;last_checked_candle:number|null;next_check_at:string};
 export type SignalEvent={id:string;strategy_id:string;candle_open:number;close_price:number;created_at:string};
 export type StrategyDraft=Pick<SavedStrategy,"name"|"prompt"|"proposal"|"settings"|"history_limit">;
 export function parseSavedDraft(raw:unknown,parseProposal:(x:unknown)=>StrategyProposal):StrategyDraft{
@@ -26,4 +26,13 @@ export function monitorDecision(latest:{timestamp:number;close:number;matched:bo
   if(!Number.isFinite(interval)||interval<=0||latest.timestamp!==current||!Number.isFinite(latest.close)||latest.close<=0)throw new Error("Current completed candle unavailable.");
   if(last!==null&&latest.timestamp<=last)return {status:"ALREADY_CHECKED",candle:null,close:null,next:current+2*interval+60000} as const;
   return {status:latest.matched?"MATCH":"WAIT",candle:latest.timestamp,close:latest.close,next:current+2*interval+60000} as const;
+}
+
+// An already checkpointed candle must not be reported as a new decision.
+export function priorMonitorStatus(status:SavedStrategy["last_status"]):"MATCH"|"WAIT"|"UNAVAILABLE"{
+  return status==="MATCH"||status==="WAIT"?status:"UNAVAILABLE";
+}
+export type ScanOutcome="MATCH"|"WAIT"|"UNAVAILABLE"|"ALREADY_CHECKED"|"SKIP"|"ERROR";
+export function summarizeMonitor(outcomes:ScanOutcome[]){
+  return {due:outcomes.length,checked:outcomes.filter(x=>x==="WAIT"||x==="MATCH").length,alreadyChecked:outcomes.filter(x=>x==="ALREADY_CHECKED").length,unavailable:outcomes.filter(x=>x==="UNAVAILABLE").length,errors:outcomes.filter(x=>x==="ERROR").length,skipped:outcomes.filter(x=>x==="SKIP").length};
 }
