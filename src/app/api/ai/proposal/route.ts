@@ -3,6 +3,7 @@ import { session } from "../../auth";
 import { geminiFailure } from "../../../geminiFailure";
 import { extractGeminiProposal, GEMINI_MODEL, proposalInstructions, proposalSchema } from "../../../aiIntent";
 
+import { checkOrderSettings, parseOrderSettings, type OrderSettings } from "../../../orderSettings";
 import { extractStrategyProposal, strategyInstructions, strategySchema } from "../../../strategyEngine";
 
 export const runtime = "nodejs";
@@ -60,10 +61,15 @@ export async function POST(req: NextRequest) {
     body = raw as Record<string, unknown>;
   } catch { return fail("Invalid or oversized request.", 400); }
   const { prompt, mode, address } = body;
-  if (Object.keys(body).length !== 3 || typeof address !== "string" ||
+  if (Object.keys(body).some(k => !["prompt", "mode", "address", "settings"].includes(k)) || (mode === "strategy" && Object.hasOwn(body, "settings")) || typeof address !== "string" ||
       address.toLowerCase() !== user || (mode !== "perp" && mode !== "spot" && mode !== "strategy") ||
       typeof prompt !== "string" || !prompt.trim() || prompt.length > 2000) {
     return fail("Invalid prompt, mode or wallet.", 400);
+  }
+  let settings: OrderSettings = {};
+  if (mode !== "strategy" && Object.hasOwn(body, "settings")) {
+    try { settings = parseOrderSettings(body.settings, mode); }
+    catch (e) { return fail(e instanceof Error ? e.message : "Invalid order settings.", 400); }
   }
   // Best effort per-instance throttle. Production needs a durable distributed quota.
   if (Date.now() < nextRequestAt) return fail("Wait 10 seconds before the next proposal.", 429);
@@ -74,8 +80,8 @@ export async function POST(req: NextRequest) {
       headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
       signal: AbortSignal.timeout(20000), cache: "no-store",
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: mode === "strategy" ? strategyInstructions : proposalInstructions }] },
-        contents: [{ role: "user", parts: [{ text: JSON.stringify({ mode, instruction: prompt }) }] }],
+        systemInstruction: { parts: [{ text: mode === "strategy" ? strategyInstructions : proposalInstructions + "\nStructured settings are explicit user-supplied values: amount is USD collateral for perp or USD swap size for spot; leverage and stopLoss map to leverage and stop_loss. slippage is percentage, mapped to max_slippage_pct for spot and applied separately by the perp review. Fill missing details from these settings. If text conflicts with any supplied setting, or asks for unsupported conditional trading, return null with a useful clarification. Never silently discard a condition or invent values." }] },
+        contents: [{ role: "user", parts: [{ text: JSON.stringify({ mode, instruction: prompt, ...(mode !== "strategy" ? { settings } : {}) }) }] }],
         generationConfig: { responseMimeType: "application/json", responseJsonSchema: mode === "strategy" ? strategySchema() : proposalSchema(mode),
           maxOutputTokens: 1024, thinkingConfig: { thinkingLevel: "minimal" } },
       }),
@@ -86,7 +92,7 @@ export async function POST(req: NextRequest) {
       return fail(failure.error, failure.status);
     }
     const raw = await response.json();
-    const proposal = mode === "strategy" ? extractStrategyProposal(raw) : extractGeminiProposal(raw, mode);
+    const proposal = mode === "strategy" ? extractStrategyProposal(raw) : checkOrderSettings(extractGeminiProposal(raw, mode), settings);
     return json({ ...proposal, model: GEMINI_MODEL, createdAt: Date.now() });
   } catch (error) {
     const timeout = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");

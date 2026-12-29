@@ -30,8 +30,8 @@ function SignalChart({result}:{result:Assessment}){
     <div className="flex justify-between text-[10px] text-zinc-500"><span>{fmt(lo)} – {fmt(hi)} USD</span><span>{new Date(rows[0].timestamp).toLocaleDateString()} – {new Date(rows.at(-1)!.timestamp).toLocaleDateString()}</span></div>
   </div>;
 }
-export default function StrategyLab({address,enabled,loginRequired,login,refresh,loginBusy}:{address:string;enabled:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
-  const [prompt,setPrompt]=useState(examples[0].prompt);
+export default function StrategyLab({initialPrompt,address,enabled,loginRequired,login,refresh,loginBusy}:{initialPrompt?:string;address:string;enabled:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
+  const [prompt,setPrompt]=useState(initialPrompt?.trim() ? initialPrompt : examples[0].prompt);
   const [proposal,setProposal]=useState<StrategyProposal|null>(null);
   const [result,setResult]=useState<Assessment|null>(null);
   const [busy,setBusy]=useState<"compile"|"data"|null>(null);
