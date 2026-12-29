@@ -2,10 +2,10 @@
 
 The Strategy Lab saves the reviewed compiled rule, original prompt, historical candle depth and draft order settings. Every save is a new, paused strategy. Loading only restores a draft. Background checks never use Gemini, wallet signatures, session keys or execution functions. The inbox records latest completed candle matches only (not trades, backtests, or guaranteed delivery). Missed intervals are not backfilled.
 
-## Activation gate — not yet performed
+## Activation gate — database prepared; server key and runtime tests pending
 
-1. Obtain approval for a **dedicated non-production Supabase project**, not the existing production database. Review and apply `supabase/preview/20261229_strategy_monitor.sql` there once. Inspect grants and RLS: anon/authenticated must have no access to either table or the scan-completion RPC. The service role bypasses RLS, so server wallet filtering is essential. Confirm actual isolation and RPC behavior using synthetic test records before enabling.
-2. Configure these branch-scoped Vercel Preview variables (never print or commit values):
+1. Completed on the dedicated non-production Supabase project `infochain-preview` (USD 0/month quoted). The migration was applied and `supabase/preview/verify_strategy_monitor.sql` passed against that database. Synthetic changes rolled back; both tables remain empty. RLS and client grants are verified at database level; server wallet filtering is still essential because service role bypasses RLS. Advisor INFO for no policies is expected; never grant public/client access just to suppress it.
+2. Configure these branch-scoped Vercel Preview variables (never print or commit values). The URL and enable flag are already set; the owner must add the new project's server key as a Secret in the Vercel dashboard. Do not copy the existing production key:
    - `INFOCHAIN_STRATEGIES_SUPABASE_URL`: dedicated preview project's HTTPS URL.
    - `INFOCHAIN_STRATEGIES_SUPABASE_SECRET_KEY`: that project's modern server-only Supabase secret key. No legacy key or fallback to production settings.
    - `INFOCHAIN_STRATEGIES_ENABLED=true`: only after verification of the database.

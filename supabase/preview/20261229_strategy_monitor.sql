@@ -30,7 +30,7 @@ create table public.infochain_signal_events (
 );
 alter table public.infochain_strategies enable row level security;
 alter table public.infochain_signal_events enable row level security;
-revoke all on public.infochain_strategies,public.infochain_signal_events from public,anon,authenticated;
+revoke all on public.infochain_strategies,public.infochain_signal_events from public,anon,authenticated,service_role;
 grant select,insert,update,delete on public.infochain_strategies to service_role;
 grant select,insert on public.infochain_signal_events to service_role;
 -- A checkpoint and its signal event commit together, only if the worker still owns its claim.
@@ -49,6 +49,6 @@ begin
   return true;
 end;
 $$;
-revoke all on function public.infochain_finish_scan(text,uuid,timestamptz,timestamptz,bigint,text,double precision) from public,anon,authenticated;
+revoke all on function public.infochain_finish_scan(text,uuid,timestamptz,timestamptz,bigint,text,double precision) from public,anon,authenticated,service_role;
 grant execute on function public.infochain_finish_scan(text,uuid,timestamptz,timestamptz,bigint,text,double precision) to service_role;
 commit;
