@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import MarketScanner from "./MarketScanner";
+import BacktestPanel from "./BacktestPanel";
 import SavedStrategies from "./SavedStrategies";
 import type { SavedStrategy } from "./savedStrategy";
 import { SCAN_LIMITS, type ScanLimit } from "./marketScanner";
@@ -188,6 +189,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
           <button className={primary+" w-full"} disabled={!!busy||!enabled} onClick={evaluate}>{busy==="data"?"LOADING CANDLES…":result?"REFRESH SIGNAL SNAPSHOT":"EVALUATE ON GMX CANDLES"}</button>
         </>}
       </div>
+      {strategy&&<BacktestPanel key={address+JSON.stringify(strategy)+historyLimit} strategy={strategy} limit={historyLimit} enabled={enabled} busy={!!busy}/>}
       {strategy&&<MarketScanner key={JSON.stringify(strategy)} strategy={strategy} enabled={enabled} busy={!!busy} limit={historyLimit} onLimitChange={changeHistoryLimit}/>}
       {result&&strategy&&<div className={panel+" p-4 space-y-3"}>
         <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Signal snapshot</h2><span className={`text-[11px] font-bold ${result.latest.matched?"text-emerald-300":"text-amber-300"}`}>{result.latest.matched?"RULES MATCHED":"WAIT · NO MATCH"}</span></div>

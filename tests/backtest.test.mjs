@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {completedOhlc,runBacktest,defaultBacktestSettings} from "../src/app/backtest.ts";
+const step=3600000,base=Date.UTC(2026,0,1);
+const strategy={market:"BTC",timeframe:"1h",direction:"LONG",conditions:[{indicator:"CHANGE_PCT",period:1,operator:"ABOVE",threshold:5}]};
+const cfg={...defaultBacktestSettings,stopPct:10,targetPct:10,maxBars:24,feeBps:0,slippageBps:0};
+const bar=(open,close=open,low=Math.min(open,close),high=Math.max(open,close))=>({open,close,low,high});
+const prefix=[bar(100),bar(100),bar(110)];
+function raw(bars){return [...bars,bar(100)].map((b,i)=>({...b,timestamp:(base+i*step)/1000}));}
+function run(bars,settings=cfg,s=strategy){return runBacktest(raw(bars),s,settings,base+bars.length*step+1000);}
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+test("next-open entry, time close, exact fees and adverse slippage on both sides",()=>{
+  for(const direction of ["LONG","SHORT"]){
+    const r=run([...prefix,bar(100,105)],{...cfg,stopPct:50,targetPct:50,maxBars:1,feeBps:10,slippageBps:100},{...strategy,direction});
+    assert.equal(r.trades.length,1);const t=r.trades[0],side=direction==="LONG"?1:-1;
+    const entry=100*(1+side*.01),exit=105*(1-side*.01),qty=100/entry,fees=(100+exit*qty)*.001;
+    assert.equal(t.entryAt,base+3*step);assert.equal(t.reason,"TIME");
+    near(t.entryPrice,entry);near(t.exitPrice,exit);near(t.fees,fees);near(t.netPnl,side*(exit-entry)*qty-fees);near(r.netPnl,t.netPnl);
+    near(r.endingBalance,r.equity.at(-1).equity);
+  }
+});
+test("same-bar stop wins over take profit, long and short",()=>{
+  for(const direction of ["LONG","SHORT"]){
+    const r=run([...prefix,bar(100,100,80,120)],cfg,{...strategy,direction});
+    assert.equal(r.trades.length,1);assert.equal(r.trades[0].reason,"STOP");
+    near(r.netPnl,-10);near(r.winRate,0);near(r.maxDrawdownPct,1);near(r.profitFactor,0);
+  }
+});
+test("gap through stop fills at worse open, gap through take profit receives target conservatively",()=>{
+  const stopped=run([...prefix,bar(100),bar(80,82)]);
+  assert.equal(stopped.trades[0].reason,"STOP");near(stopped.trades[0].exitPrice,80);near(stopped.netPnl,-20);
+  const target=run([...prefix,bar(100),bar(120,121)]);
+  assert.equal(target.trades[0].reason,"TARGET");near(target.trades[0].exitPrice,110);near(target.netPnl,10);
+});
+test("margin exhaustion is capped at isolated collateral plus entry fee, not actual liquidation",()=>{
+  const r=run([...prefix,bar(100),bar(50)],{...cfg,leverage:10,stopPct:30,feeBps:10});
+  assert.equal(r.trades[0].reason,"MARGIN");near(r.netPnl,-101);near(r.endingBalance,899);
+});
+test("marks open trade at candle close, closes at end, no entry from final signal",()=>{
+  const r=run([...prefix,bar(100,95),bar(95,103)],{...cfg,stopPct:50,targetPct:50});
+  assert.equal(r.trades.length,1);assert.equal(r.trades[0].reason,"END");near(r.netPnl,3);near(r.maxDrawdownPct,.5);
+  assert.equal(run(prefix).trades.length,0);
+});
+test("skip when capital cannot cover margin plus entry fee; no trades and empty win rate",()=>{
+  const r=run([...prefix,bar(100)],{...cfg,balance:100,feeBps:10});
+  assert.equal(r.skippedCapital,1);assert.equal(r.trades.length,0);assert.equal(r.winRate,null);assert.equal(r.profitFactor,null);near(r.netPnl,0);
+});
+test("no lookahead: appending future candles does not change completed earlier trades",()=>{
+  const bars=[...prefix,bar(100,105)];
+  const a=run(bars,{...cfg,maxBars:1});
+  const b=run([...bars,bar(200,20,10,250),bar(20)],{...cfg,maxBars:1});
+  assert.deepEqual(a.trades[0],b.trades[0]);
+  const data=raw(bars);data.at(-1).close=999999;data.at(-1).high=999999;
+  assert.deepEqual(runBacktest(data,strategy,{...cfg,maxBars:1},base+bars.length*step+1000).trades,a.trades);
+});
+test("reject invalid settings, malformed OHLC, gaps, stale data, and insufficient warmup",()=>{
+  const bars=[...prefix,bar(100)],data=raw(bars),now=base+bars.length*step+1000;
+  for(const s of [{...cfg,leverage:0},{...cfg,feeBps:NaN},{...cfg,maxBars:1.5},{...cfg,balance:50}])
+    assert.throws(()=>runBacktest(data,strategy,s,now));
+  assert.throws(()=>runBacktest(data,{...strategy,direction:"SHORT"},{...cfg,targetPct:100},now));
+  const malformed=structuredClone(data);delete malformed[2].high;
+  assert.throws(()=>completedOhlc(malformed,"1h",now));
+  const inconsistent=structuredClone(data);inconsistent[2].low=500;
+  assert.throws(()=>completedOhlc(inconsistent,"1h",now));
+  assert.throws(()=>completedOhlc(data.filter((_,i)=>i!==2),"1h",now));
+  assert.throws(()=>completedOhlc(data,"1h",now+step*8));
+  assert.throws(()=>runBacktest(data,{...strategy,conditions:[{indicator:"RSI",period:14,operator:"ABOVE",threshold:50}]},cfg,now));
+});

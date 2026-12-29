@@ -31,3 +31,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 ## Preview strategy persistence
 - Use dedicated preview-only Supabase variables, never fall back to the existing production database. Do not apply schema or enable storage/monitor without verifying RLS, service-role grants and wallet isolation in a dedicated preview environment.
 - Background monitoring is read-only GMX Sepolia candle research. Never sign, submit, approve or mutate a position from the monitor. Do not equate signal matches with an order or guaranteed delivery. Preserve the checkpoint/event deduplication and conditional claim semantics.
+
+## Backtesting and UX
+- Simulation must remain separate from execution and approvals. Use only completed, validated OHLC candles, next-bar entries, explicit cost/exit assumptions, conservative gap and ambiguous intrabar handling; label approximations and omitted costs. Do not equate historical returns with financial predictions or actual GMX fills.
+- Keep new feature UI compact: avoid redundant text and decorative boxes, use expandable technical details, preserve essential error/risk labels. A cohesive, visually distinct terminal redesign is deferred until core beta functionality is complete.
