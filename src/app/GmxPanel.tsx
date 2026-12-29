@@ -1,5 +1,5 @@
 "use client";
-import Orders from "./Orders";
+import Orders, { type OrderSnapshot } from "./Orders";
 import CloseButton from "./CloseButton";
 import { setTriggers, type Position } from "./gmx";
 import { useEffect, useState, useRef } from "react";
@@ -19,6 +19,7 @@ const usd = (v: Raw) =>
   v === undefined ? "-" : `$${num(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
 export default function GmxPanel({ address }: { address: string }) {
+  const [snapshot, setSnapshot] = useState<OrderSnapshot | null>(null);
   const [price, setPrice] = useState("...");
   const [positions, setPositions] = useState<Pos[]>([]);
   const [note, setNote] = useState("Loading...");
@@ -64,6 +65,15 @@ export default function GmxPanel({ address }: { address: string }) {
       {positions.map((p) => {
         const key = `${address}-${p.marketAddress}-${p.collateralTokenAddress}-${p.isLong}`;
         const up = num(p.pnlAfterFees) >= 0;
+
+        const loadedOrders =
+          snapshot?.address === address ? snapshot.rows : null;
+
+        const triggers = (loadedOrders ?? []).filter(o =>
+          o.marketAddress.toLowerCase() === p.marketAddress.toLowerCase() &&
+          o.isLong === p.isLong &&
+          (o.orderType === 5 || o.orderType === 6)
+        );
         const rows = [
           ["SIZE", usd(p.sizeInUsd)],
           ["COLLATERAL", usd(p.collateralUsd)],
@@ -197,11 +207,43 @@ export default function GmxPanel({ address }: { address: string }) {
                 </p>
               )}
             </div>
+            <div className="border-t border-zinc-800 pt-2 space-y-2">
+              <div className="font-bold text-zinc-400">
+                OPEN SL/TP // MARKET & SIDE
+              </div>
+
+              {loadedOrders === null ? (
+                <p className="text-amber-300">Order data unavailable.</p>
+              ) : triggers.length === 0 ? (
+                <p className="text-zinc-500">No matching trigger orders.</p>
+              ) : (
+                <>
+                  {triggers.map(o => (
+                    <div key={o.key} className="flex justify-between gap-2">
+                      <span className={o.orderType === 6
+                        ? "text-red-300" : "text-emerald-300"}>
+                        {o.orderType === 6 ? "SL" : "TP"} @ {o.trigger > 0
+                          ? `$${o.trigger.toLocaleString("en-US", { maximumFractionDigits: 2 })}`
+                          : "Unavailable"}
+                      </span>
+                      <span className="text-zinc-400">
+                        Size ${o.size.toFixed(2)}
+                      </span>
+                    </div>
+                  ))}
+
+                  <p className="text-amber-300 text-[9px]">
+                    May include older orders. Full position coverage is not verified.
+                  </p>
+                </>
+              )}
+            </div>
+
             <CloseButton position={p} address={address} />
           </div>
         );
       })}
-      <Orders address={address} />
+      <Orders address={address} onSnapshot={setSnapshot} />
     </div>
   );
 }

@@ -5,7 +5,12 @@ import { sdk } from "./gmx";
 
 const ROUTER = "0x3Fb6d5429612588510341eA60AacC282dB264295";
 const NAMES: Record<number, string> = { 2: "MARKET OPEN", 3: "LIMIT ENTRY", 4: "MARKET CLOSE", 5: "TAKE PROFIT", 6: "STOP LOSS" };
-type Row = { key: string; label: string; size: number; trigger: number; cancelDisabled?: boolean };
+export type Row = { marketAddress: string; isLong: boolean; orderType: number; key: string; label: string; size: number; trigger: number; cancelDisabled?: boolean };
+
+export type OrderSnapshot = {
+  address: string;
+  rows: Row[] | null;
+};
 
 async function cancellationFlags(types: number[]) {
   const flags = new Map<number, boolean>();
@@ -58,6 +63,9 @@ async function loadOrders(address: string): Promise<Row[]> {
     const index = tokens.find((t) => t.address.toLowerCase() === market?.indexTokenAddress.toLowerCase());
     return {
       key: o.key,
+      marketAddress: o.marketAddress,
+      isLong: o.isLong,
+      orderType: Number(o.orderType),
       cancelDisabled: flags.get(Number(o.orderType)),
       label: `${NAMES[o.orderType] ?? "ORDER"} · ${o.isLong ? "LONG" : "SHORT"} ${market?.symbol.split(" ")[0] ?? ""}`,
       size: Number(o.sizeDeltaUsd) / 1e30,
@@ -66,21 +74,38 @@ async function loadOrders(address: string): Promise<Row[]> {
   });
 }
 
-export default function Orders({ address }: { address: string }) {
+export default function Orders({
+  address, onSnapshot
+}: {
+  address: string;
+  onSnapshot?: (value: OrderSnapshot) => void;
+}) {
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState("");
 
   useEffect(() => {
+    setRows([]);
+    onSnapshot?.({ address, rows: null });
     if (!address) return;
     let live = true;
     const load = () => loadOrders(address)
-      .then((r) => { if (live) { setRows(r); } })
-      .catch(() => live && setStatus("Could not load open orders."));
+      .then((r) => {
+        if (live) {
+          setRows(r);
+          onSnapshot?.({ address, rows: r });
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setStatus("Could not load open orders.");
+          onSnapshot?.({ address, rows: null });
+        }
+      });
     load();
     const timer = setInterval(load, 15000);
     return () => { live = false; clearInterval(timer); };
-  }, [address]);
+  }, [address, onSnapshot]);
 
   async function cancel(key: string) {
     setBusy(key);
