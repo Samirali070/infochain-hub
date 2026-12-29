@@ -14,13 +14,17 @@ import { assessStrategy, closedCandles, frameMs, requireCurrentSignal, parseStra
 const examples=[
   {name:"RSI recovery",prompt:"BTC long signal on 4h candles when RSI(14) crosses above 30 AND close is above EMA(50)."},
   {name:"RSI rejection",prompt:"ETH short signal on 1h candles when RSI(14) crosses below 70 AND close is below EMA(20)."},
-  {name:"Momentum filter",prompt:"BTC long signal on 1d candles when close change over 1 candle is above 2% AND RSI(14) is below 70."}
+  {name:"Momentum filter",prompt:"BTC long signal on 1d candles when close change over 1 candle is above 2% AND RSI(14) is below 70."},
+  {name:"MACD / SMA",prompt:"ETH long signal on 4h candles when MACD histogram (12/26/9) crosses above zero OR close crosses above SMA(50)."}
 ];
 const panel="border border-zinc-800 bg-[#0d1015]";
 const button="border border-zinc-700 px-3 py-2 text-[10px] font-bold tracking-wider hover:border-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed";
 const primary=button+" border-cyan-700 text-cyan-200 bg-cyan-950/30";
 const fmt=(n:number|null)=>n===null?"—":n.toLocaleString("en-US",{maximumFractionDigits:2});
-const describe=(c:Strategy["conditions"][number])=>`${c.indicator==="PRICE_VS_EMA"?"CLOSE − EMA":c.indicator==="CHANGE_PCT"?"CHANGE %":"RSI"}(${c.period}) ${c.operator.replaceAll("_"," ")} ${c.threshold}`;
+const describe=(c:Strategy["conditions"][number])=>{
+  const labels={RSI:"RSI",PRICE_VS_EMA:"CLOSE − EMA",PRICE_VS_SMA:"CLOSE − SMA",CHANGE_PCT:"CHANGE %",BB_PERCENT_B:"BB %B (2σ)",MACD_HIST:"MACD HIST",ATR_PCT:"ATR %"};
+  return `${labels[c.indicator]}(${c.indicator==="MACD_HIST"?"12/26/9":c.period}) ${c.operator.replaceAll("_"," ")} ${c.threshold}`;
+};
 
 type Assessment=ReturnType<typeof assessStrategy>;
 function SignalChart({result}:{result:Assessment}){
@@ -29,7 +33,7 @@ function SignalChart({result}:{result:Assessment}){
   const coords=rows.map((b,i)=>({x:20+i/Math.max(1,rows.length-1)*680,y:150-(b.close-lo)/(hi-lo||1)*125,...b}));
   return <div className="space-y-2">
     <div className="flex justify-between text-[10px] text-zinc-400"><span>COMPLETED CANDLE CLOSES · LAST {rows.length}</span><span className="text-emerald-300">● MATCH</span></div>
-    <svg viewBox="0 0 720 180" className="w-full bg-[#080b10] border border-zinc-800" role="img" aria-label="Historical closing prices with markers where all strategy rules matched">
+    <svg viewBox="0 0 720 180" className="w-full bg-[#080b10] border border-zinc-800" role="img" aria-label="Historical closing prices with markers where the strategy matched">
       {[25,67,109,150].map(y=><line key={y} x1={20} y1={y} x2={700} y2={y} stroke="#242b35" strokeDasharray="4 5"/>)}
       <polyline points={coords.map(c=>`${c.x},${c.y}`).join(" ")} fill="none" stroke="#67e8f9" strokeWidth="1.8"/>
       {coords.filter(c=>c.matched).map(c=><circle key={c.timestamp} cx={c.x} cy={c.y} r="4" fill="#34d399"><title>{new Date(c.timestamp).toISOString()} close {c.close}</title></circle>)}
@@ -162,7 +166,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
       <h2 className="text-sm font-bold text-white">Strategy instructions</h2><p className="text-[10px] text-zinc-400">Research workspace · {agentName} · edits do not change the saved agent.</p>
       <div className="flex flex-wrap gap-1">{examples.map(x=><button key={x.name} disabled={!!busy} onClick={()=>edit(x.prompt)} className={button}>{x.name}</button>)}</div>
       <label className="block text-[10px] text-zinc-400">SIGNAL RULES<textarea rows={6} maxLength={2000} disabled={!!busy} value={prompt} onChange={e=>edit(e.target.value)} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-[12px] leading-relaxed text-white outline-none focus:border-cyan-500"/></label>
-      <p className="text-[11px] text-zinc-400">BTC, ETH, LINK for order review · 15m / 1h / 4h / 1d · up to 3 AND rules: RSI, close vs EMA, or percentage change. Specify periods and thresholds. Keep order size, stop loss and slippage in the fields below; the AI compiles signal rules only.</p>
+      <p className="text-[11px] text-zinc-400">BTC, ETH, LINK for order review · 15m / 1h / 4h / 1d · up to 5 AND or OR rules. RSI, EMA, SMA, change %, MACD, Bollinger %B, ATR %. Set trade parameters below.</p>
       {loginRequired&&<button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={login}>LOG IN WITH WALLET</button>}
       <button className={primary+" w-full"} disabled={!!busy||!enabled||!prompt.trim()} onClick={compile}>{busy==="compile"?"COMPILING…":"COMPILE STRATEGY WITH GEMINI"}</button>
       {!enabled&&<><p className="text-[11px] text-amber-300">Connect the authorized Sepolia owner wallet and enable the preview provider.</p><button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={refresh}>CHECK PROVIDER STATUS</button></>}
@@ -184,7 +188,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         {!proposal?<p className="text-[11px] text-zinc-500">Compile instructions to inspect the exact signal rules.</p>:<p className="text-[11px] text-zinc-300">{proposal.reason}</p>}
         {strategy&&<>
           <div className="grid grid-cols-3 gap-2">{[["MARKET",strategy.market+"-USD"],["TIMEFRAME",strategy.timeframe],["SIGNAL SIDE",strategy.direction]].map(([k,v])=><div key={k} className="border border-zinc-800 bg-[#07090c] p-3"><div className="text-[10px] text-zinc-400">{k}</div><div className="text-lg font-bold text-white">{v}</div></div>)}</div>
-          {strategy.conditions.map((c,i)=><div key={i} className="border border-zinc-800 p-2 text-[11px] text-zinc-300">{i>0&&<span className="text-cyan-300 mr-2">AND</span>}{describe(c)}</div>)}
+          {strategy.conditions.map((c,i)=><div key={i} className="border border-zinc-800 p-2 text-[11px] text-zinc-300">{i>0&&<span className="text-cyan-300 mr-2">{strategy.logic??"AND"}</span>}{describe(c)}</div>)}
           <p className="text-[10px] text-zinc-400">History request: {historyLimit} candles. Change depth in the GMX market scanner.</p>
           <button className={primary+" w-full"} disabled={!!busy||!enabled} onClick={evaluate}>{busy==="data"?"LOADING CANDLES…":result?"REFRESH SIGNAL SNAPSHOT":"EVALUATE ON GMX CANDLES"}</button>
         </>}

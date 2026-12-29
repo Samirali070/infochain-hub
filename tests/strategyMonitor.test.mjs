@@ -35,3 +35,12 @@ test("shared worker preserves prior checkpoint on failure and already checked ca
   assert.equal((await dup.run()).alreadyChecked,1);
   p=JSON.parse(dup.calls[2].init.body);assert.equal(p.p_candle,null);assert.equal(p.p_status,"MATCH");
 });
+test("worker understands new OR strategy while keeping legacy checkpoints",async()=>{
+  const saved={...row,proposal:{...row.proposal,strategy:{...row.proposal.strategy,logic:"OR",conditions:[
+    {indicator:"PRICE_VS_SMA",period:2,operator:"ABOVE",threshold:0},
+    {indicator:"CHANGE_PCT",period:1,operator:"BELOW",threshold:0}
+  ]}}};
+  const f=fixture({saved});
+  assert.equal((await f.run()).checked,1);
+  assert.equal(JSON.parse(f.calls[2].init.body).p_status,"MATCH");
+});

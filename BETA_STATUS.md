@@ -157,3 +157,11 @@ Immediate next task: confirm the latest Gemini diagnostics preview and test an e
 - Scheduler follow-up: two scheduled cron jobs succeeded on 29 Dec; latest HTTP 200 returned zero due work and no errors. New scheduled candle evaluation remains outstanding.
 
 - Verification: TypeScript, Next.js build and 48/48 automated tests pass locally.
+
+## Strategy Engine V2 — 2026-12-29
+- Previous backtesting preview dpl_FnDYcR4aCZZ8EAiJX5hLWAB7pFTB confirmed READY; actual owner OHLC smoke test still pending.
+- Added close-vs-SMA, Bollinger percent B (fixed two population standard deviations), fixed MACD 12/26/9 histogram relative to zero, and Wilder ATR as a percentage of close. ATR requires valid high/low data and previous close; no fabricated data. Zero-width Bollinger bands are unavailable. Existing RSI/EMA/change behavior retained. Up to five flat AND or OR conditions; no mixed/nested operators or multi-timeframe rules. Legacy saved strategies keep original AND behavior. Missing or nonfinite rule values cannot produce a match even under OR.
+- The same evaluator is used by single-market snapshots, multi-market research, backtests, manual review and monitor. Compact instructions/preset and actual connector labels in compiled rules; user must review interpretation. No extra AI calls per scan, trade, new library or schema migration. No autonomous execution.
+- Verified TypeScript, build and 54/54 automated tests including formula fixtures, no-lookahead, OR/AND distinction, invalid schema, missing ATR data and monitor integration. Actual Gemini schema and provider OHLC smoke tests remain pending.
+- Updated existing preview-only Supabase Edge monitor to ACTIVE v2 with JWT verification unchanged; no grants, tickets, cron configuration or database schema modified. Aggregate check shows cron active every five minutes, last successful job 22:25 UTC with latest HTTP 200; no new due-candle evaluation of v2 verified yet. Keep old previews for historical reference only; use new preview to load V2 rules.
+- Copy trading explicitly excluded from product scope. Next: owner smoke tests for backtest/expanded strategy, then paper trading and execution lifecycle verification. Security review, notifications and UX polish remain later.

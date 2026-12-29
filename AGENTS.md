@@ -35,3 +35,6 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 ## Backtesting and UX
 - Simulation must remain separate from execution and approvals. Use only completed, validated OHLC candles, next-bar entries, explicit cost/exit assumptions, conservative gap and ambiguous intrabar handling; label approximations and omitted costs. Do not equate historical returns with financial predictions or actual GMX fills.
 - Keep new feature UI compact: avoid redundant text and decorative boxes, use expandable technical details, preserve essential error/risk labels. A cohesive, visually distinct terminal redesign is deferred until core beta functionality is complete.
+
+- Product scope: copy trading is excluded from InfoChain. Prioritize core strategy research, monitored paper trading, testnet execution safety and beta security before optional editor/token work.
+- Strategy engine changes must remain compatible with saved legacy rules and the preview Edge monitor. Deploy the matching worker before enabling new saved rule types; never change its existing authentication or database grants.

@@ -59,3 +59,46 @@ test("order handoff accepts only newest matching closed candle and unchanged rev
   assert.throws(()=>requireCurrentSignal(strategy,latest,now,{timestamp:ts,close:101}));
   assert.throws(()=>requireCurrentSignal(strategy,latest,now+4*3600000));
 });
+
+const condition=(indicator,period,operator="ABOVE",threshold=0)=>({indicator,period,operator,threshold});
+test("SMA and Bollinger percent B use only the trailing window and population deviation",()=>{
+  assert.deepEqual(indicatorValues([1,3,7],condition("PRICE_VS_SMA",2)),[null,1,2]);
+  assert.deepEqual(indicatorValues([1,3,7,7],condition("BB_PERCENT_B",2)),[null,75,75,null]);
+  assert.equal(indicatorValues([3,1],condition("BB_PERCENT_B",2))[1],25);
+});
+test("MACD histogram fixed 12/26/9 uses SMA seeded EMAs",()=>{
+  const values=indicatorValues([...Array(34).fill(100),110],condition("MACD_HIST",26));
+  assert.equal(values[32],null);
+  assert.equal(values[33],0);
+  assert.ok(Math.abs(values[34]-(20/13-20/27)*0.8)<1e-10);
+});
+test("normalized Wilder ATR consumes real high/low and previous close including gaps",()=>{
+  const bars=[{close:100,high:101,low:99},{close:102,high:104,low:101},{close:101,high:103,low:100},{close:110,high:112,low:109}];
+  const c=condition("ATR_PCT",2),closes=bars.map(b=>b.close);
+  const values=indicatorValues(closes,c,bars);
+  assert.equal(values[1],null);
+  assert.ok(Math.abs(values[2]-350/101)<1e-10);
+  assert.ok(Math.abs(values[3]-725/110)<1e-10);
+  assert.throws(()=>indicatorValues(closes,c));
+  assert.throws(()=>indicatorValues(closes,c,[...bars.slice(0,3),{close:110,high:109,low:100}]));
+  const now=Date.UTC(2026,0,1,12,30),start=Date.UTC(2026,0,1,8);
+  const raw=bars.map((b,i)=>({...b,timestamp:(start+i*3600000)/1000,high:String(b.high),low:String(b.low)}));
+  assert.equal(closedCandles(raw,"1h",now)[2].high,103);
+});
+test("flat OR and AND have distinct semantics, legacy AND unchanged and no future values",()=>{
+  const candles=Array.from({length:100},(_,i)=>({timestamp:i*3600000,close:100+i}));
+  const conditions=[condition("PRICE_VS_SMA",10),condition("RSI",14,"BELOW",30)];
+  const or={...strategy,logic:"OR",conditions},and={...or,logic:"AND"};
+  assert.equal(assessStrategy(or,candles).latest.matched,true);
+  assert.equal(assessStrategy(and,candles).latest.matched,false);
+  assert.deepEqual(assessStrategy(or,candles.slice(0,90)).latest,assessStrategy(or,candles).history.find(b=>b.timestamp===candles[89].timestamp));
+  assert.equal(assessStrategy({...strategy,conditions},candles).latest.matched,false);
+});
+test("OR cannot hide missing or undefined indicators; invalid rule shapes rejected",()=>{
+  const candles=Array.from({length:100},(_,i)=>({timestamp:i*3600000,close:100}));
+  assert.throws(()=>assessStrategy({...strategy,logic:"OR",conditions:[condition("RSI",14,"ABOVE",0),condition("ATR_PCT",14)]},candles));
+  assert.throws(()=>assessStrategy({...strategy,logic:"OR",conditions:[condition("RSI",14,"ABOVE",0),condition("BB_PERCENT_B",20)]},candles));
+  const s={...strategy,logic:"OR",conditions:[condition("PRICE_VS_SMA",20),condition("MACD_HIST",26),condition("ATR_PCT",14,"ABOVE",1),condition("BB_PERCENT_B",20,"BELOW",0),rsi]};
+  assert.deepEqual(parseStrategyProposal({strategy:s,reason:"Explicit five OR condition strategy"}).strategy,s);
+  for(const invalid of [{...s,logic:"XOR"},{...s,conditions:[...s.conditions,rsi]},{...s,conditions:[condition("MACD_HIST",14)]},{...s,conditions:[condition("PRICE_VS_SMA",20,"ABOVE",1)]},{...s,conditions:[condition("ATR_PCT",14,"ABOVE",-1)]},{...s,conditions:[{...rsi,logic:"OR"}]}])assert.throws(()=>parseStrategyProposal({strategy:invalid,reason:"invalid"}));
+});
