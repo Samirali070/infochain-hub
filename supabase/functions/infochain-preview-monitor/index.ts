@@ -1,4 +1,5 @@
 import {scanDueStrategies,type MonitorDb} from "../../../src/app/strategyMonitor.ts";
+import {scanPaperRuns,type PaperDb} from "../../../src/app/paperWorker.ts";
 
 // The scheduler is separate from Vercel and cannot execute trades.
 // Pin this function to the dedicated preview project. Never log request bodies,
@@ -14,7 +15,7 @@ Deno.serve(async req=>{
   const url=Deno.env.get("SUPABASE_URL");
   const key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if(url!==PREVIEW_URL||!key)return json({error:"Preview worker unavailable."},503);
-  async function rest<T>(table:Parameters<MonitorDb>[0]|"rpc/infochain_consume_monitor_ticket",query:Record<string,string>,init:RequestInit={}):Promise<T>{
+  async function rest<T>(table:Parameters<MonitorDb>[0]|Parameters<PaperDb>[0]|"rpc/infochain_consume_monitor_ticket",query:Record<string,string>,init:RequestInit={}):Promise<T>{
     const r=await fetch(PREVIEW_URL+"/rest/v1/"+table+"?"+new URLSearchParams(query),{
       ...init,redirect:"error",signal:AbortSignal.timeout(8000),
       headers:{apikey:key!,Authorization:"Bearer "+key!,"Content-Type":"application/json",Prefer:"return=representation"}
@@ -28,13 +29,14 @@ Deno.serve(async req=>{
       method:"POST",body:JSON.stringify({p_ticket:token})
     });
     if(typeof wallet!=="string"||!/^0x[0-9a-f]{40}$/.test(wallet))return json({error:"Unauthorized."},401);
-    const outcome=await scanDueStrategies(wallet,rest,async p=>{
+    const fetchCandles=async (p:{symbol:string;timeframe:string;limit:number})=>{
       const r=await fetch(CANDLE_URL+"?"+new URLSearchParams({symbol:p.symbol,timeframe:p.timeframe,limit:String(p.limit)}),{
         redirect:"error",signal:AbortSignal.timeout(12000)
       });
       if(!r.ok)throw new Error("Candle data unavailable.");
       return r.json();
-    });
-    return json(outcome,outcome.errors>0||outcome.unavailable>0?502:200);
+    };
+    const [outcome,paper]=await Promise.all([scanDueStrategies(wallet,rest,fetchCandles),scanPaperRuns(wallet,rest,fetchCandles).catch(()=>({due:0,checked:0,unavailable:0,skipped:0,errors:1}))]);
+    return json({...outcome,paper},outcome.errors>0||outcome.unavailable>0||paper.errors>0||paper.unavailable>0?502:200);
   }catch{return json({error:"Preview monitor unavailable."},502);}
 });

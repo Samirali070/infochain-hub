@@ -38,3 +38,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 - Product scope: copy trading is excluded from InfoChain. Prioritize core strategy research, monitored paper trading, testnet execution safety and beta security before optional editor/token work.
 - Strategy engine changes must remain compatible with saved legacy rules and the preview Edge monitor. Deploy the matching worker before enabling new saved rule types; never change its existing authentication or database grants.
+
+## Paper trading
+- Trade dropdown hosts the normal trade workspace and separate Paper Trading. Paper positions and balances are purely virtual. Only use the isolated preview database, never live execution, approvals, or wallet funds.
+- Forward simulator queues entry only on a newly observed completed candle, for a future bar; process previously queued entries and existing positions from contiguous data, without historical entries. Stop cancels queued entries and drains any existing virtual position. Commit state with wallet-scoped revision CAS, and retain prior state on data failure. Never activate new DB grants without owner approval.

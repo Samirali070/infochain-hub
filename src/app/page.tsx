@@ -4,6 +4,7 @@ import Portfolio from './Portfolio';
 import TradeHistory from './TradeHistory';
 import TradeTicket from './TradeTicket';
 import AiWorkspace from './AiWorkspace';
+import PaperTrading from './PaperTrading';
 import { closeAll } from './gmx';
 import { validateAiIntent, type SpotParams, type TradingIntent } from './aiIntent';
 import { saveChainLimits, setChainKill, readChain, chainAllows } from './chain';
@@ -2693,8 +2694,14 @@ export default function App() {
 
         {/* Navigation Tabs */}
         <nav className="flex items-center gap-1 overflow-x-auto max-w-full">
+          <select aria-label="Trading mode" value={activeTab === 'hub' || activeTab === 'paper' ? activeTab : ''}
+            onChange={(e) => setActiveTab(e.target.value)}
+            className={`bg-[#0d1015] px-3 py-1.5 text-[11px] tracking-[0.14em] border-b-2 cursor-pointer ${activeTab === 'hub' || activeTab === 'paper' ? 'border-white text-white' : 'border-transparent text-zinc-500'}`}>
+            <option value="" disabled>TRADING</option>
+            <option value="hub">TRADE</option>
+            <option value="paper">PAPER TRADING</option>
+          </select>
           {[
-            { id: 'hub', label: t.nav.hub },
             { id: 'ai', label: 'AI STUDIO' },
             { id: 'create', label: t.nav.create },
             { id: 'agents', label: t.nav.agents },
@@ -2781,6 +2788,7 @@ export default function App() {
 
       {/* Workspace Container */}
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-5">
+        {activeTab === 'paper' && (<PaperTrading key={walletAddress + ':' + walletChainId} address={walletMode === 'injected' ? walletAddress : ''} chainId={walletChainId} onStudio={() => setActiveTab('ai')} />)}
         {activeTab === 'ai' && (
           <AiWorkspace key={activeAgent.id + ':' + walletAddress + ':' + walletChainId} agentName={activeAgent.name}
             initialPrompt={prompt} address={walletMode === 'injected' ? walletAddress : ''}

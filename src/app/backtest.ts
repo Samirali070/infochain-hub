@@ -37,16 +37,16 @@ export function completedOhlc(raw:unknown,timeframe:Strategy["timeframe"],now:nu
     return {timestamp:c.timestamp,open,high,low,close};
   });
 }
-type Position={entryAt:number;entryIndex:number;entryPrice:number;quantity:number;notional:number;entryFee:number;stop:number;target:number;marginTrigger:number};
+export type SimPosition={entryAt:number;entryIndex:number;entryPrice:number;quantity:number;notional:number;entryFee:number;stop:number;target:number;marginTrigger:number};
 const exitFill=(raw:number,side:number,slippage:number)=>raw*(1-side*slippage);
-function closeValue(p:Position,raw:number,side:number,slippage:number,fee:number,collateral:number){
+export function closeValue(p:SimPosition,raw:number,side:number,slippage:number,fee:number,collateral:number){
   const fill=exitFill(raw,side,slippage);
   const exitFee=fill*p.quantity*fee;
   const uncapped=(fill-p.entryPrice)*p.quantity*side-exitFee;
   // Isolated collateral exhaustion approximation, not the GMX liquidation formula.
   return {fill,exitFee,pnl:Math.max(-collateral,uncapped),exhausted:uncapped<=-collateral+1e-8};
 }
-function trigger(p:Position,b:Ohlc,side:number):{raw:number;reason:ExitReason}|null{
+export function trigger(p:SimPosition,b:Ohlc,side:number):{raw:number;reason:ExitReason}|null{
   const adverse=(value:number,level:number)=>side===1?value<=level:value>=level;
   const favorable=(value:number,level:number)=>side===1?value>=level:value<=level;
   // Gaps through stops/margin levels are filled at the bar open, not the desired stop.
@@ -71,7 +71,7 @@ export function runBacktest(raw:unknown,strategy:Strategy,input:BacktestSettings
   const matched=new Set(scan.history.filter(b=>b.matched).map(b=>b.timestamp));
   const side=s.direction==="LONG"?1:-1,fee=cfg.feeBps/10000,slippage=cfg.slippageBps/10000;
   const interval=frameMs[s.timeframe],notional=cfg.collateral*cfg.leverage;
-  let cash=cfg.balance,position:Position|null=null,skippedCapital=0;
+  let cash=cfg.balance,position:SimPosition|null=null,skippedCapital=0;
   let peak=cash,maxDrawdownPct=0;
   const equity:EquityPoint[]=[{timestamp:candles[first].timestamp,equity:cash}],trades:SimTrade[]=[];
   for(let i=first;i<candles.length;i++){
