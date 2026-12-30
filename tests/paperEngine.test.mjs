@@ -123,3 +123,14 @@ test("committed forward paper exit flows to RADAR exactly once with actual model
   await scanTelegram(wallet,db,bot,"https://example.invalid",()=>base+8*step+361000);
   assert.equal(messages.filter(m=>m.includes("virtual exit")).length,1);
 });
+
+test("every-candle signal queues future paper entry without stacking or retrospective fills",()=>{
+  const every={...row,strategy:{...strategy,logic:"AND",conditions:[{indicator:"EVERY_BAR",period:1,operator:"ABOVE",threshold:0}]}};
+  const a={...every,...run(every,5)};
+  assert.equal(a.state.queuedEntry,base+6*step);assert.equal(a.state.position,null);
+  const b={...a,...run(a,7)};
+  assert.equal(b.state.position.entryAt,base+6*step);assert.equal(b.state.queuedEntry,null);
+  const c=run(b,8);
+  assert.equal(c.state.count,1);assert.equal(c.state.position,null);
+  assert.equal(c.state.queuedEntry,base+9*step);
+});

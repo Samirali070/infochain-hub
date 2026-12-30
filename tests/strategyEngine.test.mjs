@@ -102,3 +102,30 @@ test("OR cannot hide missing or undefined indicators; invalid rule shapes reject
   assert.deepEqual(parseStrategyProposal({strategy:s,reason:"Explicit five OR condition strategy"}).strategy,s);
   for(const invalid of [{...s,logic:"XOR"},{...s,conditions:[...s.conditions,rsi]},{...s,conditions:[condition("MACD_HIST",14)]},{...s,conditions:[condition("PRICE_VS_SMA",20,"ABOVE",1)]},{...s,conditions:[condition("ATR_PCT",14,"ABOVE",-1)]},{...s,conditions:[{...rsi,logic:"OR"}]}])assert.throws(()=>parseStrategyProposal({strategy:invalid,reason:"invalid"}));
 });
+
+test("every-candle rules compile only as standalone unconditional signals",()=>{
+  const every={...strategy,timeframe:"15m",logic:"AND",conditions:[condition("EVERY_BAR",1)]};
+  assert.deepEqual(parseStrategyProposal({strategy:every,reason:"Future paper open, not guaranteed exact execution."}).strategy,every);
+  const candles=[{timestamp:0,close:100},{timestamp:900000,close:90},{timestamp:1800000,close:110}];
+  const scan=assessStrategy(every,candles);
+  assert.equal(scan.matches,2);assert.equal(scan.latest.matched,true);
+  for(const s of [{...every,logic:"OR"},{...every,conditions:[...every.conditions,rsi]},{...every,conditions:[condition("EVERY_BAR",2)]},{...every,conditions:[condition("EVERY_BAR",1,"CROSS_ABOVE")]},{...every,conditions:[condition("EVERY_BAR",1,"ABOVE",1)]}])assert.throws(()=>parseStrategyProposal({strategy:s,reason:"invalid"}));
+});
+test("absolute price crossing uses consecutive completed closes",()=>{
+  const s={...strategy,logic:"AND",conditions:[condition("PRICE_LEVEL",1,"CROSS_ABOVE",100)]};
+  assert.deepEqual(parseStrategyProposal({strategy:s,reason:"price crossing"}).strategy,s);
+  const candles=[90,100,101,110,99].map((close,i)=>({timestamp:i*3600000,close}));
+  const scan=assessStrategy(s,candles);
+  assert.equal(scan.matches,1);assert.equal(scan.latest.matched,false);
+  assert.equal(scan.history.find(b=>b.close===101).matched,true);
+});
+test("breakouts exclude signal candle range and reject missing ranges",()=>{
+  const candles=[100,101,102,107,96].map((close,i)=>({timestamp:i*3600000,close,high:close+2,low:close-2}));
+  const high=condition("CLOSE_VS_PRIOR_HIGH",2),low=condition("CLOSE_VS_PRIOR_LOW",2,"BELOW");
+  const s={...strategy,logic:"AND",conditions:[high]};
+  assert.deepEqual(parseStrategyProposal({strategy:s,reason:"breakout"}).strategy,s);
+  assert.deepEqual(indicatorValues(candles.map(b=>b.close),high,candles),[null,null,-1,3,-13]);
+  assert.equal(assessStrategy(s,candles.slice(0,4)).latest.matched,true);
+  assert.equal(assessStrategy({...s,conditions:[low]},candles).latest.matched,true);
+  assert.throws(()=>assessStrategy(s,candles.map(({timestamp,close})=>({timestamp,close}))));
+});
