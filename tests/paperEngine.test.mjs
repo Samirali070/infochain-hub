@@ -54,3 +54,34 @@ test("paper worker uses owner scope and revision CAS; conflict skips update and 
   calls.length=0;await scanPaperRuns(wallet,db,async()=>{throw Error("offline");},()=>base+5*step+1000);
   const patch=JSON.parse(calls[1].init.body);assert.equal(patch.data_status,"UNAVAILABLE");assert.equal("state" in patch,false);
 });
+
+test("worker persists signal, entry, exit and aggregate totals across independent scans", async()=>{
+  const wallet="0x"+"1".repeat(40);
+  let saved=structuredClone(row);
+  const db=async(_table,q,init)=>{
+    assert.equal(q.wallet,"eq."+wallet);
+    if(init?.method==="PATCH"){
+      assert.equal(q.revision,"eq."+saved.revision);
+      saved={...saved,...JSON.parse(init.body)};
+      return [structuredClone(saved)];
+    }
+    return [structuredClone(saved)];
+  };
+  for(const n of [5,6,7,8]){
+    const result=await scanPaperRuns(wallet,db,async()=>raw(n),()=>base+n*step+1000);
+    assert.equal(result.checked,1);
+    if(n===5)assert.equal(saved.state.queuedEntry,base+6*step);
+    if(n===7)assert.ok(saved.state.position);
+  }
+  assert.equal(saved.revision,4);
+  assert.equal(saved.state.count,1);
+  assert.equal(saved.state.position,null);
+  assert.ok(saved.state.realized>0);
+  const {paperStats}=await import("../src/app/paperStats.ts");
+  const totals=paperStats([saved]);
+  assert.equal(totals.closed,1);
+  assert.equal(totals.winRate,100);
+  assert.ok(Math.abs(totals.net-totals.realized)<1e-8);
+  assert.ok(Math.abs(totals.openNet)<1e-8);
+  assert.equal(paperStats([]).winRate,null);
+});

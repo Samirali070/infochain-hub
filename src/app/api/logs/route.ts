@@ -12,11 +12,13 @@ export async function GET(req: NextRequest) {
   const user = session(req.cookies.get("ic")?.value);
   if (!user) return no(401);
   const owner = user === process.env.OWNER_ADDRESS?.toLowerCase();
+  if(process.env.VERCEL_ENV!=="production")return NextResponse.json({owner,logs:[],available:false},{headers:{"Cache-Control":"no-store"}});
   const r = await db(`?select=*&order=id.desc&limit=50${owner ? "" : `&address=eq.${user}`}`);
   return r.ok ? NextResponse.json({ owner, logs: await r.json() }) : no(502);
 }
 
 export async function POST(req: NextRequest) {
+  if(process.env.VERCEL_ENV!=="production")return no(503);
   const user = session(req.cookies.get("ic")?.value);
   if (!user) return no(401);
   const { action } = await req.json();

@@ -155,7 +155,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
       }else{
         await verify();
         setAttempted(prev=>[...prev,signalKey]);
-        const sent=await submitAiPerp(address,r.intent,p,r.quote,verify);
+        const sent=await submitAiPerp(address,r.intent,p,r.quote,verify,signalKey);
         setSubmitted(sent);clearReview();
       }
     }catch(e){clearReview();setOrderError(e instanceof Error?e.message:"Wallet action failed. Check transaction history before retrying.");}
@@ -213,7 +213,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
           {[["Oracle midpoint",fmt(review.quote.mark)+" USD"],["Entry price bound",fmt(review.quote.priceUsd)+" USD"],["Est. liquidation",review.quote.liquidation===undefined?"Unavailable":fmt(review.quote.liquidation)+" USD"],["Available collateral",fmt(review.quote.balance)+" USDC"],["Initial fees",review.quote.minFee+" ETH + gas"],["Collateral approval",review.quote.allowanceReady?"Ready":"Required"]].map(([k,v])=><div key={k} className="flex justify-between gap-2"><span className="text-zinc-400">{k}</span><span className="text-white">{v}</span></div>)}
           <p className="text-zinc-400">Checked {new Date(review.quote.checkedAt).toLocaleTimeString()} · expires within 60 seconds. GMX may still cancel or fail to execute orders.</p>
         </div>}
-        {executionEnabled?<><label className="flex gap-2 items-start text-[11px] text-zinc-300"><input type="checkbox" checked={approved} disabled={!canApprove||!!busy} onChange={e=>setApproved(e.target.checked)}/>I reviewed the exact testnet order. Local reservations are browser-only and a submitted attempt may count toward the cap.</label>
+        {executionEnabled?<><label className="flex gap-2 items-start text-[11px] text-zinc-300"><input type="checkbox" checked={approved} disabled={!canApprove||!!busy} onChange={e=>setApproved(e.target.checked)}/>I reviewed the exact testnet order. An attempt reserves your AI budget even if the wallet rejects it.</label>
           <button className={primary+" w-full"} disabled={!canApprove||!approved||!!busy} onClick={execute}>{busy==="approve"||busy==="submit"?"WALLET ACTION…":review?.quote.allowanceReady?"APPROVE ORDER IN METAMASK":"APPROVE EXACT COLLATERAL IN METAMASK"}</button></>:<p className="text-[11px] text-amber-300">Review only: wallet execution pilot is disabled. No transaction will be sent.</p>}
         {orderError&&<p role="alert" className="text-[11px] text-red-300 break-words">{orderError}</p>}
         {submitted&&<div role="status" className="border border-cyan-800 bg-cyan-950/25 p-3 text-[11px] text-cyan-100">{submitted.receiptConfirmed?"Order transaction confirmed; keeper execution not verified.":"Submitted; receipt not verified. Check before retrying."}<a href={`https://sepolia.arbiscan.io/tx/${submitted.hash}`} target="_blank" rel="noreferrer" className="block underline mt-2">View transaction ↗</a></div>}

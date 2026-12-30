@@ -8,7 +8,7 @@ const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 
 export default function Portfolio({ address }: { address: string }) {
   const [d, setD] = useState<{ open: number; done: number; eth: number; usdc: number } | null>(null);
-  const [me, setMe] = useState<{ owner: boolean; logs: Log[] } | null>(null);
+  const [me, setMe] = useState<{ owner: boolean; logs: Log[]; available?:boolean } | null>(null);
   const [msg, setMsg] = useState("");
 
   const loadLogs = () => fetch("/api/logs").then((r) => (r.ok ? r.json() : null)).then(setMe).catch(() => setMe(null));
@@ -63,7 +63,7 @@ export default function Portfolio({ address }: { address: string }) {
       {!me && <button onClick={login} className="w-full border border-zinc-700 py-2 font-bold text-zinc-200">LOG IN WITH WALLET</button>}
       {me && (
         <div className="border-t border-zinc-800 pt-2 space-y-1">
-          <div className="font-bold text-cyan-200">{me.owner ? "OWNER // ALL AUDIT LOGS" : "YOUR AUDIT LOG"}</div>
+          <div className="font-bold text-cyan-200">{me.available===false?"PREVIEW AUDIT STORAGE UNAVAILABLE":me.owner ? "OWNER // ALL AUDIT LOGS" : "YOUR AUDIT LOG"}</div>
           {me.logs.slice(0, 10).map((l) => (
             <div key={l.id} className="text-zinc-400">{new Date(l.created_at).toLocaleString()} · {me.owner ? `${l.address.slice(0, 6)} · ` : ""}{l.action}</div>
           ))}

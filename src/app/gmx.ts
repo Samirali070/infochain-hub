@@ -1,4 +1,5 @@
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
+import {receiptOutcome} from "./txLifecycle";
 import { chainAllows } from "./chain";
 import { reviewCloseBatch, samePosition, positionSize, closeSize, requestedReductionObserved } from "./closeReview";
 import { estimateEntryLiquidation, validateTriggers } from "./triggerValidation";
@@ -185,16 +186,10 @@ async function sendWithSigner(user: string, signer: JsonRpcSigner, orders: Order
       broadcast = true;
       // Once broadcast, never retry a transaction on a receipt/wait error.
       // Keep its hash even if the RPC cannot confirm it.
-      let receiptConfirmed = false;
-      try {
-        const receipt = await tx.wait();
-        if (receipt?.status === 0) throw new Error("Transaction reverted.");
-        receiptConfirmed = receipt?.status === 1;
-      } catch (error) {
-        const e = error as { receipt?: { status?: number }; message?: string };
-        if (e.receipt?.status === 0 || e.message === "Transaction reverted.") throw error;
-      }
-      return { hash: tx.hash as string, receiptConfirmed };
+      let receipt;
+      try { receipt=await tx.wait(); }
+      catch(error){return receiptOutcome(tx.hash,undefined,error);}
+      return receiptOutcome(tx.hash,receipt);
     } catch (e) {
       if (broadcast || beforeSend) throw e;
       const data = String((e as { data?: string }).data ?? "");
@@ -451,19 +446,6 @@ export async function reviewAiPerp(user: string, intent: PerpIntent, policy: Pro
 }
 export type AiPerpReview = Awaited<ReturnType<typeof reviewAiPerp>>;
 
-// Browser-local pilot reservation: deliberately conservative; attempted requests
-// count until UTC day change. This is not a wallet-wide on-chain spending cap.
-function reserveAiBudget(user: string, amount: number, policy: ProposalPolicy) {
-  const key = `infochain.ai.reservations.${user.toLowerCase()}`;
-  const day = new Date().toISOString().slice(0,10);
-  const stored = localStorage.getItem(key);
-  const previous = stored ? JSON.parse(stored) as {day:string;spent:number;last:number} : null;
-  if (previous && (!Number.isFinite(previous.spent) || previous.spent < 0 || !Number.isFinite(previous.last))) throw new Error("Local AI reservation data unavailable.");
-  const spent = previous?.day === day ? previous.spent : 0;
-  if (previous && Date.now() - previous.last < 120000) throw new Error("Recent AI order attempt. Check history before retrying (2-minute lock).");
-  if (policy.dailySpent + spent + amount > policy.dailyCap) throw new Error("Local daily AI reservation cap reached.");
-  localStorage.setItem(key, JSON.stringify({day,spent:Number((spent+amount).toFixed(2)),last:Date.now()}));
-}
 async function verifyAiSession(user: string) {
   const r = await fetch(`/api/ai/proposal?address=${encodeURIComponent(user)}`,{cache:"no-store"});
   const body = await r.json();
@@ -479,7 +461,7 @@ export async function approveAiCollateral(user:string,intent:PerpIntent,policy:P
   const receipt = await tx.wait();
   if (receipt?.status !== 1) throw new Error(`Collateral approval not confirmed. Check ${tx.hash} before retrying.`);
 }
-export async function submitAiPerp(user:string,intent:PerpIntent,policy:ProposalPolicy,review:AiPerpReview,verifySignal:()=>Promise<void>) {
+export async function submitAiPerp(user:string,intent:PerpIntent,policy:ProposalPolicy,review:AiPerpReview,verifySignal:()=>Promise<void>,signalKey:string) {
   if (!navigator.locks) throw new Error("Browser lock unavailable. Use a supported browser for the pilot.");
   return navigator.locks.request(`infochain.ai.submit.${user.toLowerCase()}`,{ifAvailable:true},async lock => {
     if (!lock) throw new Error("Another AI submission is in progress.");
@@ -510,7 +492,14 @@ export async function submitAiPerp(user:string,intent:PerpIntent,policy:Proposal
     let reserved = false;
     return sendWithSigner(user,signer,orders,async () => {
       await recheck();
-      if (!reserved) { reserveAiBudget(user,intent.collateral_usdc,policy);reserved=true; }
+      if (!reserved) {
+        const response=await fetch("/api/ai/budget",{method:"POST",headers:{"Content-Type":"application/json","x-infochain-wallet":user},body:JSON.stringify({intent,slippage:policy.maxSlippage,signalKey}),signal:AbortSignal.timeout(12000)});
+        const result=await response.json();
+        if(!response.ok||result.ok!==true)throw new Error(result.error||"Durable AI reservation unavailable. No order sent.");
+        reserved=true;
+        // Network reservation can consume review time. Never send an expired quote.
+        await recheck();
+      }
     });
   });
 }

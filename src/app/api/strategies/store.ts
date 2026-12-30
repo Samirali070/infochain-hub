@@ -34,7 +34,7 @@ export async function boundedBody(req:NextRequest){
   finally{reader.releaseLock();}
 }
 export class StoreError extends Error{constructor(public status:number){super("Strategy database unavailable.");}}
-export async function db<T>(table:"infochain_strategies"|"infochain_signal_events"|"rpc/infochain_finish_scan"|"infochain_paper_runs",query:Record<string,string>={},init:RequestInit={}):Promise<T>{
+export async function db<T>(table:"infochain_strategies"|"infochain_signal_events"|"rpc/infochain_finish_scan"|"infochain_paper_runs"|"infochain_ai_budget",query:Record<string,string>={},init:RequestInit={}):Promise<T>{
   if(!configured())throw new StoreError(503);
   const r=await fetch(dbUrl()+"/rest/v1/"+table+"?"+new URLSearchParams(query),{
     ...init,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000),

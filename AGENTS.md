@@ -44,3 +44,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Forward simulator queues entry only on a newly observed completed candle, for a future bar; process previously queued entries and existing positions from contiguous data, without historical entries. Stop cancels queued entries and drains any existing virtual position. Commit state with wallet-scoped revision CAS, and retain prior state on data failure. Never activate new DB grants without owner approval.
 
 - Preserve the custom dark Trade disclosure (Trade / Paper Trading) and reduce visual clutter; use progressive disclosure for technical details but never hide required risk, authorization or pending-order status. Paper is a permanent optional simulation, not a prerequisite for live trading.
+
+## Durable AI preview budget
+- AI Studio owner must explicitly save limits in the isolated preview database. Saved limits tighten the current local policy; only the AI submission path reserves durable UTC-day cents and deduplicates market/side/timeframe/closed-candle attempts via wallet-scoped revision CAS. Attempts remain charged after wallet rejection, uncertain broadcast or later failure; reservations are not fills, wallet-wide caps or an on-chain authorization boundary.
+- Keep execution flag disabled until owner approves and validates the real testnet wallet flow. Never fall back to production log storage from preview. Do not equate transaction repricing, cancellation, receipt confirmation or position reduction with verified keeper execution.
