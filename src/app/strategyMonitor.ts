@@ -1,5 +1,5 @@
 /** Shared read-only worker; no wallet, model, or execution dependencies. */
-import { assessStrategy,closedCandles,frameMs,parseStrategyProposal,type Strategy } from "./strategyEngine.ts";
+import { assessStrategy,closedCandles,fetchStrategyCandles,higherCandles,frameMs,parseStrategyProposal,type Strategy } from "./strategyEngine.ts";
 import { monitorDecision,parseSavedDraft,priorMonitorStatus,summarizeMonitor,type SavedStrategy,type ScanOutcome } from "./savedStrategy.ts";
 export type MonitorDb=<T>(table:"infochain_strategies"|"rpc/infochain_finish_scan",query:Record<string,string>,init?:RequestInit)=>Promise<T>;
 type Due=SavedStrategy;
@@ -18,8 +18,9 @@ export async function scanDueStrategies(wallet:string,db:MonitorDb,fetchCandles:
         try{
           const draft=parseSavedDraft({name:r.name,prompt:r.prompt,proposal:r.proposal,settings:r.settings,history_limit:r.history_limit},parseStrategyProposal);
           const s=draft.proposal.strategy!;
-          const raw=await fetchCandles({symbol:s.market,timeframe:s.timeframe,limit:draft.history_limit});
-          const latest=assessStrategy(s,closedCandles(raw,s.timeframe,nowMs())).latest;
+          const raw=await fetchStrategyCandles(s,s.market,draft.history_limit,fetchCandles);
+          const now=nowMs();
+          const latest=assessStrategy(s,closedCandles(raw[s.timeframe],s.timeframe,now),higherCandles(s,raw,now)).latest;
           const d=monitorDecision(latest,frameMs[s.timeframe],nowMs(),r.last_checked_candle);
           next=d.next;
           if(d.status==="ALREADY_CHECKED"){

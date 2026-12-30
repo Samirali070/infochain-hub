@@ -134,3 +134,13 @@ test("every-candle signal queues future paper entry without stacking or retrospe
   assert.equal(c.state.count,1);assert.equal(c.state.position,null);
   assert.equal(c.state.queuedEntry,base+9*step);
 });
+
+test("paper persists tightened stop only after close, exits on later bar and resumes legacy settings",()=>{
+  const managed={...row,settings:{...settings,maxBars:10,targetPct:50,breakEvenAfterPct:2,trailPct:3},strategy:{...strategy,logic:"AND",conditions:[{indicator:"EVERY_BAR",period:1,operator:"ABOVE",threshold:0}]}};
+  const a={...managed,...run(managed,5)};
+  const b={...a,...run(a,7,{6:{open:106,close:112,high:113,low:105}})};
+  assert.ok(b.state.position);
+  assert.ok(Math.abs(b.state.position.stop-108.64)<1e-8);
+  const c=run(b,8,{7:{open:108,close:108,high:109,low:107}});
+  assert.equal(c.state.trades[0].reason,"STOP");assert.equal(c.state.trades[0].exitPrice,108);
+});

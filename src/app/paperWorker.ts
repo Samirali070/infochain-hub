@@ -1,5 +1,5 @@
 import {advancePaper,type PaperRun} from "./paperEngine.ts";
-import {frameMs,type Strategy} from "./strategyEngine.ts";
+import {frameMs,fetchStrategyCandles,higherCandles,parseStrategyProposal,type Strategy} from "./strategyEngine.ts";
 import type {ScanLimit} from "./marketScanner.ts";
 export type PaperDb=<T>(table:"infochain_paper_runs",query:Record<string,string>,init?:RequestInit)=>Promise<T>;
 const iso=(n:number)=>new Date(n).toISOString();
@@ -12,8 +12,9 @@ export async function scanPaperRuns(wallet:string,db:PaperDb,fetchCandles:(p:{sy
     try{
       let patch:Partial<PaperRun>;
       try{
-        const raw=await fetchCandles({symbol:row.strategy.market,timeframe:row.strategy.timeframe,limit:row.history_limit});
-        const now=clock(),next=advancePaper(row,raw,now),step=frameMs[row.strategy.timeframe];
+        const strategy=parseStrategyProposal({strategy:row.strategy,reason:"Paper worker"}).strategy!;
+        const raw=await fetchStrategyCandles(strategy,strategy.market,row.history_limit,fetchCandles);
+        const now=clock(),next=advancePaper(row,raw[strategy.timeframe],now,higherCandles(strategy,raw,now)),step=frameMs[strategy.timeframe];
         patch={...next,data_status:"OK",checked_at:iso(now),next_check_at:iso((Math.floor(now/step)+1)*step+60000)};
       }catch{patch={data_status:"UNAVAILABLE",checked_at:iso(clock()),next_check_at:iso(clock()+300000)};}
       const updated=await db<PaperRun[]>("infochain_paper_runs",{wallet:"eq."+wallet,id:"eq."+row.id,revision:"eq."+row.revision,status:"eq."+row.status},{method:"PATCH",body:JSON.stringify({...patch,revision:row.revision+1})});

@@ -44,3 +44,15 @@ test("worker understands new OR strategy while keeping legacy checkpoints",async
   assert.equal((await f.run()).checked,1);
   assert.equal(JSON.parse(f.calls[2].init.body).p_status,"MATCH");
 });
+
+test("monitor fetches higher timeframe once and blocks a missing higher close",async()=>{
+  const strategy={...row.proposal.strategy,logic:"AND",conditions:[...row.proposal.strategy.conditions,{indicator:"PRICE_LEVEL",period:1,operator:"ABOVE",threshold:90,timeframe:"1h"}]};
+  const saved={...row,proposal:{strategy,reason:"multi"}};
+  const calls=[],writes=[];
+  const db=async(table,query,init)=>{if(table==="rpc/infochain_finish_scan"){writes.push(JSON.parse(init.body));return true;}return [saved];};
+  const slow=Array.from({length:10},(_,i)=>({timestamp:(Math.floor(now/3600000)*3600000-(9-i)*3600000)/1000,close:110+i}));
+  const result=await scanDueStrategies(wallet,db,async p=>{calls.push(p.timeframe);return p.timeframe==="15m"?candles:slow;},()=>now);
+  assert.equal(result.checked,1);assert.equal(writes[0].p_status,"MATCH");assert.deepEqual(calls.sort(),["15m","1h"]);
+  const missing=await scanDueStrategies(wallet,db,async p=>p.timeframe==="15m"?candles:slow.slice(0,-1),()=>now);
+  assert.equal(missing.unavailable,1);assert.equal(writes[1].p_candle,null);
+});

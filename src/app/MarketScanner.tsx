@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {sdk} from "./gmx";
-import {assessStrategy,closedCandles,frameMs,type Strategy} from "./strategyEngine";
+import {assessStrategy,closedCandles,fetchStrategyCandles,higherCandles,frameMs,type Strategy} from "./strategyEngine";
 import {discoverScanSymbols,scanMarketBatch,scanStatus,MAX_SCAN_MARKETS,SCAN_LIMITS,type ScanLimit,type ScanRow} from "./marketScanner";
 
 const panel="border border-zinc-800 bg-[#0d1015] p-4 space-y-3";
@@ -45,10 +45,10 @@ export default function MarketScanner({strategy,enabled,busy:parentBusy,limit,on
     lock.current=true;setBusy("scan");resetResults();
     try{
       const results=await scanMarketBatch(selected,limit,async(symbol,depth)=>{
-        const raw=await sdk.fetchOhlcv({symbol,timeframe:strategy.timeframe,limit:depth});
+        const raw=await fetchStrategyCandles(strategy,symbol,depth,p=>sdk.fetchOhlcv(p));
         const scannedAt=Date.now();
-        const result=assessStrategy(strategy,closedCandles(raw,strategy.timeframe,scannedAt));
-        return {latest:result.latest,matches:result.matches,evaluated:result.history.length,received:raw.length,scannedAt};
+        const result=assessStrategy(strategy,closedCandles(raw[strategy.timeframe],strategy.timeframe,scannedAt),higherCandles(strategy,raw,scannedAt));
+        return {latest:result.latest,matches:result.matches,evaluated:result.history.length,received:(raw[strategy.timeframe] as unknown[]).length,scannedAt};
       });
       setRows(results);
     }catch(e){setError(e instanceof Error?e.message:"Market scan failed.");}
@@ -74,7 +74,7 @@ export default function MarketScanner({strategy,enabled,busy:parentBusy,limit,on
       <div className="overflow-x-auto"><table className="w-full text-[11px] whitespace-nowrap text-left"><thead className="text-[9px] text-zinc-400"><tr className="border-b border-zinc-800"><th className="p-2">MARKET</th><th className="p-2">LATEST</th><th className="p-2">CLOSE</th><th className="p-2">MATCHED / EVALUATED</th><th className="p-2">RECEIVED</th></tr></thead><tbody>
         {rows.map(r=><tr key={r.symbol} className="border-b border-zinc-800"><td className="p-2"><button onClick={()=>setExpanded(expanded===r.symbol?null:r.symbol)} aria-expanded={expanded===r.symbol} className="text-cyan-200 underline decoration-zinc-600 underline-offset-2">{r.symbol}-USD</button></td><td className={"p-2 font-bold "+(status(r)==="MATCH"?"text-emerald-300":status(r)==="UNAVAILABLE"?"text-red-300":"text-amber-300")}>{status(r)}</td><td className="p-2">{r.ok?fmt(r.value.latest.close):"—"}</td><td className="p-2">{r.ok?`${r.value.matches} / ${r.value.evaluated}`:"—"}</td><td className="p-2">{r.ok?r.value.received:"—"}</td></tr>)}
       </tbody></table></div>
-      {rows.filter(r=>r.symbol===expanded).map(r=><div key={r.symbol} className="border border-zinc-800 bg-[#07090c] p-3 text-[11px] space-y-2"><div className="font-bold text-white">{r.symbol}-USD · {status(r)}</div>{r.ok?<><p className="text-zinc-400">Last closed interval ended {new Date(r.value.latest.timestamp+frameMs[strategy.timeframe]).toLocaleString()} · scanned {new Date(r.value.scannedAt).toLocaleTimeString()}</p>{r.value.latest.checks.map((c,i)=><div key={i} className="flex justify-between gap-2 text-zinc-300"><span>{c.condition.indicator==="EVERY_BAR"?"Every completed candle":`${c.condition.indicator}(${c.condition.period}) ${c.condition.operator.replaceAll("_"," ")} ${c.condition.threshold} · ${fmt(c.current)}`}</span><span className={c.passed?"text-emerald-300":"text-amber-300"}>{c.passed?"MATCH":"WAIT"}</span></div>)}</>:<p className="text-red-300">{r.error}</p>}</div>)}
+      {rows.filter(r=>r.symbol===expanded).map(r=><div key={r.symbol} className="border border-zinc-800 bg-[#07090c] p-3 text-[11px] space-y-2"><div className="font-bold text-white">{r.symbol}-USD · {status(r)}</div>{r.ok?<><p className="text-zinc-400">Last closed interval ended {new Date(r.value.latest.timestamp+frameMs[strategy.timeframe]).toLocaleString()} · scanned {new Date(r.value.scannedAt).toLocaleTimeString()}</p>{r.value.latest.checks.map((c,i)=><div key={i} className="flex justify-between gap-2 text-zinc-300"><span>{c.condition.indicator==="EVERY_BAR"?"Every completed candle":`${c.condition.timeframe?c.condition.timeframe+" · ":""}${c.condition.indicator}(${c.condition.period}) ${c.condition.operator.replaceAll("_"," ")} ${c.condition.threshold} · ${fmt(c.current)}`}</span><span className={c.passed?"text-emerald-300":"text-amber-300"}>{c.passed?"MATCH":"WAIT"}</span></div>)}</>:<p className="text-red-300">{r.error}</p>}</div>)}
       <p className="text-[10px] text-zinc-400">Requested history is not guaranteed by the provider. Evaluated bars exclude indicator warm-up and the newest returned candle. A historical match is not a return or trade. No automatic orders.</p>
     </>}
   </section>;

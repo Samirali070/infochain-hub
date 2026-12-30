@@ -1,9 +1,9 @@
 /** Deterministic candle simulation, not GMX fills, wallet permissions or a trading recommendation. */
-import {assessStrategy,closedCandles,frameMs,parseStrategyProposal,type Candle,type Strategy} from "./strategyEngine.ts";
+import {assessStrategy,closedCandles,frameMs,parseStrategyProposal,type Candle,type Strategy,type CandleFrames} from "./strategyEngine.ts";
 
 export type Ohlc=Candle & {open:number;high:number;low:number};
-export type BacktestSettings={balance:number;collateral:number;leverage:number;stopPct:number;targetPct:number;maxBars:number;feeBps:number;slippageBps:number};
-export const defaultBacktestSettings:BacktestSettings={balance:1000,collateral:100,leverage:1,stopPct:2,targetPct:4,maxBars:24,feeBps:10,slippageBps:5};
+export type BacktestSettings={balance:number;collateral:number;leverage:number;stopPct:number;targetPct:number;maxBars:number;feeBps:number;slippageBps:number;breakEvenAfterPct?:number;trailPct?:number};
+export const defaultBacktestSettings:BacktestSettings={balance:1000,collateral:100,leverage:1,stopPct:2,targetPct:4,maxBars:24,feeBps:10,slippageBps:5,breakEvenAfterPct:0,trailPct:0};
 export type ExitReason="STOP"|"TARGET"|"TIME"|"END"|"MARGIN";
 export type SimTrade={entryAt:number;exitBar:number;entryPrice:number;exitPrice:number;notional:number;netPnl:number;fees:number;reason:ExitReason;bars:number};
 type EquityPoint={timestamp:number;equity:number};
@@ -16,7 +16,7 @@ export function validateBacktestSettings(s:BacktestSettings,direction:Strategy["
   if(!s||!range(s.balance,1,1e7)||!range(s.collateral,0.01,1e6)||s.collateral>s.balance||
     !range(s.leverage,1,10)||!range(s.stopPct,0.01,90)||!range(s.targetPct,0.01,direction==="SHORT"?99:500)||
     !range(s.maxBars,1,1000)||!Number.isInteger(s.maxBars)||!range(s.feeBps,0,100)||!range(s.slippageBps,0,500)||
-    s.collateral*s.leverage>1e6)throw new Error("Invalid simulation settings. Check balance, collateral, leverage, exits and costs.");
+    s.collateral*s.leverage>1e6||!range(s.breakEvenAfterPct===undefined?0:s.breakEvenAfterPct,0,90)||!range(s.trailPct===undefined?0:s.trailPct,0,90))throw new Error("Invalid simulation settings. Check balance, collateral, leverage, exits and costs.");
   return {...s};
 }
 function price(value:unknown){
@@ -62,11 +62,22 @@ export function trigger(p:SimPosition,b:Ohlc,side:number):{raw:number;reason:Exi
   if(favorable(best,p.target))return {raw:p.target,reason:"TARGET"};
   return null;
 }
-export function runBacktest(raw:unknown,strategy:Strategy,input:BacktestSettings,now=Date.now()):BacktestResult{
+/** Update the protective stop only after a completed candle survived existing exits.
+ * Applies on the next candle, never retroactive intrabar. Gross entry break-even excludes costs. */
+export function managedStop(p:SimPosition,close:number,side:number,cfg:BacktestSettings):SimPosition{
+  const favorable=(close/p.entryPrice-1)*100*side;
+  const be=cfg.breakEvenAfterPct??0,trail=cfg.trailPct??0;
+  let stop=p.stop;
+  const tighten=(level:number)=>{stop=side===1?Math.max(stop,level):Math.min(stop,level);};
+  if(be>0&&favorable>=be-1e-10)tighten(p.entryPrice);
+  if(trail>0&&favorable>=trail-1e-10)tighten(close*(1-side*trail/100));
+  return stop===p.stop?p:{...p,stop};
+}
+export function runBacktest(raw:unknown,strategy:Strategy,input:BacktestSettings,now=Date.now(),higher:CandleFrames={}):BacktestResult{
   const s=parseStrategyProposal({strategy,reason:"Simulation"}).strategy!;
   const cfg=validateBacktestSettings(input,s.direction);
   const candles=completedOhlc(raw,s.timeframe,now);
-  const scan=assessStrategy(s,candles);
+  const scan=assessStrategy(s,candles,higher);
   const first=candles.length-scan.history.length;
   const matched=new Set(scan.history.filter(b=>b.matched).map(b=>b.timestamp));
   const side=s.direction==="LONG"?1:-1,fee=cfg.feeBps/10000,slippage=cfg.slippageBps/10000;
@@ -97,7 +108,7 @@ export function runBacktest(raw:unknown,strategy:Strategy,input:BacktestSettings
         trades.push({entryAt:p.entryAt,exitBar:b.timestamp,entryPrice:p.entryPrice,exitPrice:v.fill,notional:p.notional,
           netPnl:v.pnl-p.entryFee,fees:p.entryFee+v.exitFee,reason:v.exhausted?"MARGIN":decision.reason,bars});
         position=null;
-      }
+      }else position=managedStop(p,b.close,side,cfg);
     }
     const value=position?cash+closeValue(position,b.close,side,slippage,fee,cfg.collateral).pnl:cash;
     const marked=Math.max(0,value);

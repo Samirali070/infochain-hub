@@ -112,7 +112,7 @@ test("every-candle rules compile only as standalone unconditional signals",()=>{
   for(const s of [{...every,logic:"OR"},{...every,conditions:[...every.conditions,rsi]},{...every,conditions:[condition("EVERY_BAR",2)]},{...every,conditions:[condition("EVERY_BAR",1,"CROSS_ABOVE")]},{...every,conditions:[condition("EVERY_BAR",1,"ABOVE",1)]}])assert.throws(()=>parseStrategyProposal({strategy:s,reason:"invalid"}));
 });
 test("absolute price crossing uses consecutive completed closes",()=>{
-  const s={...strategy,logic:"AND",conditions:[condition("PRICE_LEVEL",1,"CROSS_ABOVE",100)]};
+  const s={...strategy,timeframe:"1h",logic:"AND",conditions:[condition("PRICE_LEVEL",1,"CROSS_ABOVE",100)]};
   assert.deepEqual(parseStrategyProposal({strategy:s,reason:"price crossing"}).strategy,s);
   const candles=[90,100,101,110,99].map((close,i)=>({timestamp:i*3600000,close}));
   const scan=assessStrategy(s,candles);
@@ -122,10 +122,44 @@ test("absolute price crossing uses consecutive completed closes",()=>{
 test("breakouts exclude signal candle range and reject missing ranges",()=>{
   const candles=[100,101,102,107,96].map((close,i)=>({timestamp:i*3600000,close,high:close+2,low:close-2}));
   const high=condition("CLOSE_VS_PRIOR_HIGH",2),low=condition("CLOSE_VS_PRIOR_LOW",2,"BELOW");
-  const s={...strategy,logic:"AND",conditions:[high]};
+  const s={...strategy,timeframe:"1h",logic:"AND",conditions:[high]};
   assert.deepEqual(parseStrategyProposal({strategy:s,reason:"breakout"}).strategy,s);
   assert.deepEqual(indicatorValues(candles.map(b=>b.close),high,candles),[null,null,-1,3,-13]);
   assert.equal(assessStrategy(s,candles.slice(0,4)).latest.matched,true);
   assert.equal(assessStrategy({...s,conditions:[low]},candles).latest.matched,true);
   assert.throws(()=>assessStrategy(s,candles.map(({timestamp,close})=>({timestamp,close}))));
+});
+
+test("multi-timeframe schema preserves only explicit slower frames and rejects faster or excessive frames",()=>{
+  const base={...strategy,timeframe:"15m",logic:"AND",conditions:[condition("PRICE_LEVEL",1,"ABOVE",50),{...condition("PRICE_LEVEL",1,"ABOVE",100),timeframe:"4h"}]};
+  assert.deepEqual(parseStrategyProposal({strategy:base,reason:"two frames"}).strategy,base);
+  const same={...base,conditions:[{...base.conditions[0],timeframe:"15m"},base.conditions[1]]};
+  assert.deepEqual(parseStrategyProposal({strategy:same,reason:"same frame canonical"}).strategy,base);
+  assert.throws(()=>parseStrategyProposal({strategy:{...base,timeframe:"1h",conditions:[{...base.conditions[0],timeframe:"15m"}]},reason:"faster"}));
+  assert.throws(()=>parseStrategyProposal({strategy:{...base,conditions:["1h","4h","1d"].map(timeframe=>({...base.conditions[0],timeframe}))},reason:"too many"}));
+});
+test("higher timeframe crossing fires once at its close, ordinary filters carry, no lookahead",()=>{
+  const step=900000,hour=4*step;
+  const fast=Array.from({length:16},(_,i)=>({timestamp:i*step,close:100}));
+  const slow=[90,95,110,115].map((close,i)=>({timestamp:i*hour,close}));
+  const cross={...strategy,timeframe:"15m",logic:"AND",conditions:[condition("PRICE_LEVEL",1,"ABOVE",50),{...condition("PRICE_LEVEL",1,"CROSS_ABOVE",100),timeframe:"1h"}]};
+  const a=assessStrategy(cross,fast,{"1h":slow});
+  assert.deepEqual(a.history.filter(b=>b.matched).map(b=>b.timestamp),[11*step]);
+  const filter={...cross,conditions:[cross.conditions[0],{...cross.conditions[1],operator:"ABOVE"}]};
+  const b=assessStrategy(filter,fast,{"1h":slow});
+  assert.deepEqual(b.history.filter(b=>b.matched).map(b=>b.timestamp),[11,12,13,14,15].map(i=>i*step));
+  assert.equal(assessStrategy(filter,fast.slice(0,11),{"1h":slow}).latest.matched,false);
+  assert.throws(()=>assessStrategy(filter,fast,{"1h":slow.slice(0,3)}));
+  assert.throws(()=>assessStrategy(filter,fast));
+});
+test("fetch each unique frame once and independently validate closed data",async()=>{
+  const {fetchStrategyCandles,higherCandles}=await import("../src/app/strategyEngine.ts");
+  const s={...strategy,timeframe:"15m",logic:"AND",conditions:[{...rsi,timeframe:"1h"},{...ema,timeframe:"1h"}]};
+  const requests=[],now=Date.UTC(2026,0,1,12,1),frames={"15m":900000,"1h":3600000};
+  const raw=await fetchStrategyCandles(s,"BTC",250,async p=>{
+    requests.push(p);const step=frames[p.timeframe],end=Math.floor(now/step)*step;
+    return Array.from({length:8},(_,i)=>({timestamp:(end-(7-i)*step)/1000,close:100+i}));
+  });
+  assert.equal(requests.length,2);
+  assert.equal(higherCandles(s,raw,now)["1h"].at(-1).timestamp,Date.UTC(2026,0,1,11));
 });

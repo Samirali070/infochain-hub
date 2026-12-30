@@ -33,7 +33,7 @@ export async function POST(req:NextRequest){
       strategy=parseStrategyProposal(source.proposal).strategy;
       if(!strategy||![250,500,1000].includes(source.history_limit))throw new Error();
       const raw=body.settings as BacktestSettings;
-      settings=validateBacktestSettings({balance:raw.balance,collateral:raw.collateral,leverage:raw.leverage,stopPct:raw.stopPct,targetPct:raw.targetPct,maxBars:raw.maxBars,feeBps:raw.feeBps,slippageBps:raw.slippageBps},strategy.direction);
+      settings=validateBacktestSettings({balance:raw.balance,collateral:raw.collateral,leverage:raw.leverage,stopPct:raw.stopPct,targetPct:raw.targetPct,maxBars:raw.maxBars,feeBps:raw.feeBps,slippageBps:raw.slippageBps,breakEvenAfterPct:raw.breakEvenAfterPct,trailPct:raw.trailPct},strategy.direction);
     }catch{return json({error:"Invalid saved rules or simulation settings."},400);}
     const existing=await db<{slot:number}[]>("infochain_paper_runs",{wallet:"eq."+wallet,select:"slot",limit:String(MAX_PAPER_RUNS)});
     const slot=[1,2,3,4].find(n=>!existing.some(r=>r.slot===n));if(!slot)return json({error:"Four-run limit. Delete a stopped run first."},409);

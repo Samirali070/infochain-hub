@@ -9,13 +9,14 @@ import { sdk, reviewAiPerp, approveAiCollateral, submitAiPerp, type AiPerpReview
 import { GEMINI_MODEL, localProposalChecks, type ProposalPolicy } from "./aiIntent";
 import { strategyEntry, allowedSlippage } from "./orderSettings";
 import { isFreshQuote } from "./aiReview";
-import { assessStrategy, closedCandles, frameMs, requireCurrentSignal, parseStrategyProposal, type StrategyProposal, type Strategy } from "./strategyEngine";
+import { assessStrategy, closedCandles, fetchStrategyCandles, higherCandles, frameMs, requireCurrentSignal, parseStrategyProposal, type StrategyProposal, type Strategy } from "./strategyEngine";
 
 const examples=[
   {name:"RSI recovery",prompt:"BTC long signal on 4h candles when RSI(14) crosses above 30 AND close is above EMA(50)."},
   {name:"RSI rejection",prompt:"ETH short signal on 1h candles when RSI(14) crosses below 70 AND close is below EMA(20)."},
   {name:"Momentum filter",prompt:"BTC long signal on 1d candles when close change over 1 candle is above 2% AND RSI(14) is below 70."},
   {name:"Every candle",prompt:"BTC long signal every 15m candle, paper entry at the next future open when flat."},
+  {name:"Multi-timeframe",prompt:"BTC long on 15m candles when 15m RSI(14) crosses above 30 AND 4h close is above 4h EMA(50)."},
   {name:"Breakout",prompt:"BTC long signal on 1h candles when close is above the highest high of the preceding 20 candles."},
   {name:"MACD / SMA",prompt:"ETH long signal on 4h candles when MACD histogram (12/26/9) crosses above zero OR close crosses above SMA(50)."}
 ];
@@ -26,7 +27,7 @@ const fmt=(n:number|null)=>n===null?"—":n.toLocaleString("en-US",{maximumFract
 const describe=(c:Strategy["conditions"][number])=>{
   if(c.indicator==="EVERY_BAR")return "Every completed candle · next eligible future open in paper";
   const labels={PRICE_LEVEL:"CLOSE USD",CLOSE_VS_PRIOR_HIGH:"CLOSE − PRIOR HIGH",CLOSE_VS_PRIOR_LOW:"CLOSE − PRIOR LOW",RSI:"RSI",PRICE_VS_EMA:"CLOSE − EMA",PRICE_VS_SMA:"CLOSE − SMA",CHANGE_PCT:"CHANGE %",BB_PERCENT_B:"BB %B (2σ)",MACD_HIST:"MACD HIST",ATR_PCT:"ATR %"};
-  return `${labels[c.indicator]}(${c.indicator==="MACD_HIST"?"12/26/9":c.period}) ${c.operator.replaceAll("_"," ")} ${c.threshold}`;
+  return `${c.timeframe?c.timeframe+" · ":""}${labels[c.indicator]}(${c.indicator==="MACD_HIST"?"12/26/9":c.period}) ${c.operator.replaceAll("_"," ")} ${c.threshold}`;
 };
 
 type Assessment=ReturnType<typeof assessStrategy>;
@@ -48,8 +49,9 @@ type Draft=ReturnType<typeof strategyEntry>;
 type Reviewed=Draft & {quote:AiPerpReview; signal:{timestamp:number;close:number}; serverVerified:boolean};
 const numberInput="mt-1 w-full border border-zinc-700 bg-[#07090c] px-2 py-2 text-[12px] text-white outline-none focus:border-cyan-500";
 async function scanStrategy(strategy:Strategy,limit:ScanLimit){
-  const raw=await sdk.fetchOhlcv({symbol:strategy.market,timeframe:strategy.timeframe,limit});
-  return assessStrategy(strategy,closedCandles(raw,strategy.timeframe,Date.now()));
+  const raw=await fetchStrategyCandles(strategy,strategy.market,limit,p=>sdk.fetchOhlcv(p));
+  const now=Date.now();
+  return assessStrategy(strategy,closedCandles(raw[strategy.timeframe],strategy.timeframe,now),higherCandles(strategy,raw,now));
 }
 export default function StrategyLab({initialPrompt,agentName,address,policy,enabled,executionEnabled,budgetSaved,loginRequired,login,refresh,loginBusy}:{initialPrompt?:string;agentName:string;address:string;policy:ProposalPolicy;enabled:boolean;executionEnabled:boolean;budgetSaved:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
   const [prompt,setPrompt]=useState(initialPrompt?.trim() ? initialPrompt : examples[0].prompt);
@@ -174,7 +176,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
       <h2 className="text-sm font-bold text-white">Strategy instructions</h2><p className="text-[10px] text-zinc-400">Draft from {agentName} · edits are not saved.</p>
       <div className="flex flex-wrap gap-1">{examples.map(x=><button key={x.name} disabled={!!busy} onClick={()=>edit(x.prompt)} className={button}>{x.name}</button>)}</div>
       <label className="block text-[10px] text-zinc-400">SIGNAL RULES<textarea rows={4} maxLength={2000} disabled={!!busy} value={prompt} onChange={e=>edit(e.target.value)} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-[12px] leading-relaxed text-white outline-none focus:border-cyan-500"/></label>
-      <details className="text-[11px] text-zinc-400"><summary className="cursor-pointer text-cyan-200">Supported rules</summary><p className="mt-2">BTC, ETH, LINK for order review · 15m / 1h / 4h / 1d · up to 5 AND or OR rules. RSI, EMA, SMA, change %, MACD, Bollinger %B, ATR %, price levels, prior high/low breakouts and every-candle signals. Set trade parameters below.</p></details>
+      <details className="text-[11px] text-zinc-400"><summary className="cursor-pointer text-cyan-200">Supported rules</summary><p className="mt-2">BTC, ETH, LINK for order review · 15m / 1h / 4h / 1d · up to 5 AND or OR rules across up to 3 timeframes (completed candles only). RSI, EMA, SMA, change %, MACD, Bollinger %B, ATR %, price levels, prior high/low breakouts and every-candle signals. Set trade parameters below.</p></details>
       {loginRequired&&<button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={login}>LOG IN WITH WALLET</button>}
       <button className={primary+" w-full"} disabled={!!busy||!enabled||!prompt.trim()} onClick={compile}>{busy==="compile"?"COMPILING…":"COMPILE STRATEGY"}</button>
       {!enabled&&<><p className="text-[11px] text-amber-300">Connect the authorized Sepolia owner wallet and enable the preview provider.</p><button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={refresh}>CHECK PROVIDER STATUS</button></>}

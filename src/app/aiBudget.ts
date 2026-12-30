@@ -1,6 +1,6 @@
 import {validateAiIntent,type ProposalPolicy,type TradingIntent} from "./aiIntent.ts";
 import {allowedSlippage,parseOrderSettings} from "./orderSettings.ts";
-import {frameMs,assessStrategy,closedCandles,parseStrategyProposal,requireCurrentSignal,type Strategy} from "./strategyEngine.ts";
+import {frameMs,assessStrategy,closedCandles,fetchStrategyCandles,higherCandles,parseStrategyProposal,requireCurrentSignal,type Strategy} from "./strategyEngine.ts";
 
 import {SCAN_LIMITS,type ScanLimit} from "./marketScanner.ts";
 
@@ -54,9 +54,9 @@ export async function verifyReservationSignal(
   const duration=frameMs[strategy.timeframe];
   const timestamp=Math.floor(clock()/duration)*duration-duration;
   if(key!==`${strategy.market}:${strategy.direction}:${strategy.timeframe}:${timestamp}`)throw Error("Signal identity changed or expired.");
-  const candles=await fetchCandles({symbol:strategy.market,timeframe:strategy.timeframe,limit:r.historyLimit as ScanLimit});
+  const candles=await fetchStrategyCandles(strategy,strategy.market,r.historyLimit as ScanLimit,fetchCandles);
   const now=clock();
-  const assessment=assessStrategy(strategy,closedCandles(candles,strategy.timeframe,now));
+  const assessment=assessStrategy(strategy,closedCandles(candles[strategy.timeframe],strategy.timeframe,now),higherCandles(strategy,candles,now));
   requireCurrentSignal(strategy,assessment.latest,now,{timestamp,close:r.close});
 }
 

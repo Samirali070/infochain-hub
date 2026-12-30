@@ -8,11 +8,12 @@ export type Condition = {
   period: number;
   operator: "ABOVE" | "BELOW" | "CROSS_ABOVE" | "CROSS_BELOW";
   threshold: number;
+  timeframe?: Timeframe;
 };
 export type Strategy = { market:"BTC"|"ETH"|"LINK"; timeframe:Timeframe; direction:"LONG"|"SHORT"; logic?:"AND"|"OR"; conditions:Condition[] };
 export type StrategyProposal = { strategy:Strategy|null; reason:string };
 export const strategyInstructions = `Translate explicit signal research into a flat strategy. No order execution, sizing, stop loss, profit targets, exact-time fills or arbitrary clock schedules are supported. An unconditional recurring candle-open request is supported as an EVERY_BAR signal: the latest completed candle triggers a signal, not a guaranteed fill at its open. Paper trading may queue the next future open, skips entries while a position is open, and manual live review never auto-submits. Explain this distinction explicitly; reject requests requiring exact-time live fills, adding to open positions, or repeated guaranteed execution. If any behavior is unsupported or ambiguous, return strategy:null with a clarification; never silently drop it.
-Required market BTC/ETH/LINK, timeframe 15m/1h/4h/1d, direction LONG/SHORT, one to five conditions and logic AND (all) or OR (any). Use AND for a single condition. Reject mixed AND/OR or nested groups, mixed timeframes, other indicators, unspecified periods or future data.
+Required market BTC/ETH/LINK, timeframe 15m/1h/4h/1d, direction LONG/SHORT, one to five conditions and logic AND (all) or OR (any). Use AND for a single condition. The strategy timeframe is the fastest evaluation interval. Specify timeframe on every condition, equal to or slower than the strategy timeframe; use at most two additional timeframes. Conditions use the most recent completed candle of their own timeframe, no future or incomplete bars. A higher-timeframe crossing fires only on the base candle closing at the same time. Reject mixed AND/OR or nested groups, other indicators, unspecified periods or future data.
 RSI: Wilder RSI of closes, period 2–50, threshold 0–100.
 PRICE_VS_EMA / PRICE_VS_SMA: close minus moving average, period 2–50, threshold 0 only.
 CHANGE_PCT: percentage close change over 1–50 candles, threshold greater than -100 and at most 1000.
@@ -26,7 +27,7 @@ ABOVE and BELOW are strict inequalities; CROSS_ABOVE/BELOW compare consecutive c
 const enumSchema=(values:readonly string[])=>({type:"string",enum:values});
 const objectSchema=(properties:Record<string,unknown>)=>({type:"object",properties,required:Object.keys(properties),additionalProperties:false});
 export function strategySchema() {
-  const condition=objectSchema({indicator:enumSchema(indicators),period:{type:"integer"},operator:enumSchema(["ABOVE","BELOW","CROSS_ABOVE","CROSS_BELOW"]),threshold:{type:"number"}});
+  const condition=objectSchema({indicator:enumSchema(indicators),period:{type:"integer"},operator:enumSchema(["ABOVE","BELOW","CROSS_ABOVE","CROSS_BELOW"]),threshold:{type:"number"},timeframe:enumSchema(frames)});
   return objectSchema({strategy:{anyOf:[objectSchema({market:enumSchema(["BTC","ETH","LINK"]),timeframe:enumSchema(frames),direction:enumSchema(["LONG","SHORT"]),logic:enumSchema(["AND","OR"]),conditions:{type:"array",items:condition,minItems:1,maxItems:5}}),{type:"null"}]},reason:{type:"string"}});
 }
 function shape(raw:unknown,keys:string[]):Record<string,unknown>{
@@ -43,19 +44,24 @@ export function parseStrategyProposal(raw:unknown):StrategyProposal{
   if(r.strategy===null)return {strategy:null,reason:r.reason};
   const explicitLogic=typeof r.strategy==="object"&&r.strategy!==null&&Object.hasOwn(r.strategy,"logic");
   const s=shape(r.strategy,["market","timeframe","direction","conditions",...(explicitLogic?["logic"]:[])]);
+  const timeframe=choice(s.timeframe,frames);
   const logic=explicitLogic?choice(s.logic,["AND","OR"] as const):"AND";
   if(!Array.isArray(s.conditions)||s.conditions.length<1||s.conditions.length>(explicitLogic?5:3))throw new Error("Use one to five conditions with explicit AND or OR logic.");
   const conditions=s.conditions.map((raw:unknown):Condition=>{
-    const c=shape(raw,["indicator","period","operator","threshold"]);
+    const hasFrame=typeof raw==="object"&&raw!==null&&Object.hasOwn(raw,"timeframe");
+    const c=shape(raw,["indicator","period","operator","threshold",...(hasFrame?["timeframe"]:[])]);
+    const frame=hasFrame?choice(c.timeframe,frames):timeframe;
+    if(hasFrame&&!explicitLogic||frameMs[frame]<frameMs[timeframe])throw Error("Condition timeframe must be the base timeframe or slower.");
     const indicator=choice(c.indicator,explicitLogic?indicators:indicators.slice(0,3));
     const operator=choice(c.operator,["ABOVE","BELOW","CROSS_ABOVE","CROSS_BELOW"] as const);
     if(typeof c.period!=="number"||!Number.isInteger(c.period)||c.period<(["CHANGE_PCT","EVERY_BAR","PRICE_LEVEL"].includes(indicator)?1:2)||c.period>50||(indicator==="MACD_HIST"&&c.period!==26)||(["EVERY_BAR","PRICE_LEVEL"].includes(indicator)&&c.period!==1))throw new Error("Invalid indicator period.");
     if(typeof c.threshold!=="number"||!Number.isFinite(c.threshold)||
       (indicator==="RSI"&&(c.threshold<0||c.threshold>100))||(["PRICE_VS_EMA","PRICE_VS_SMA","MACD_HIST","CLOSE_VS_PRIOR_HIGH","CLOSE_VS_PRIOR_LOW"].includes(indicator)&&c.threshold!==0)||(indicator==="CHANGE_PCT"&&(c.threshold<=-100||c.threshold>1000))||(indicator==="BB_PERCENT_B"&&(c.threshold< -1000||c.threshold>1000))||(indicator==="ATR_PCT"&&(c.threshold<0||c.threshold>1000))||(indicator==="PRICE_LEVEL"&&(c.threshold<=0||c.threshold>1e12))||(indicator==="EVERY_BAR"&&(operator!=="ABOVE"||c.threshold!==0)))throw new Error("Invalid signal threshold.");
-    return {indicator,operator,period:c.period,threshold:c.threshold};
+    return {indicator,operator,period:c.period,threshold:c.threshold,...(frame!==timeframe?{timeframe:frame}:{})};
   });
-  if(conditions.some(c=>c.indicator==="EVERY_BAR")&&(conditions.length!==1||logic!=="AND"))throw Error("Every-bar signals must be unconditional and standalone.");
-  return {strategy:{market:choice(s.market,["BTC","ETH","LINK"] as const),timeframe:choice(s.timeframe,frames),direction:choice(s.direction,["LONG","SHORT"] as const),...(explicitLogic?{logic}:{}),conditions},reason:r.reason};
+  if(new Set(conditions.flatMap(c=>c.timeframe?[c.timeframe]:[])).size>2)throw Error("Use at most two additional timeframes.");
+  if(conditions.some(c=>c.indicator==="EVERY_BAR")&&(conditions.length!==1||logic!=="AND"||conditions[0].timeframe))throw Error("Every-bar signals must be unconditional and standalone.");
+  return {strategy:{market:choice(s.market,["BTC","ETH","LINK"] as const),timeframe,direction:choice(s.direction,["LONG","SHORT"] as const),...(explicitLogic?{logic}:{}),conditions},reason:r.reason};
 }
 export function extractStrategyProposal(raw:unknown):StrategyProposal{
   const candidate=(raw as {candidates?:{finishReason?:string;content?:{parts?:{text?:string;thought?:boolean}[]}}[]})?.candidates?.[0];
@@ -158,19 +164,48 @@ export function conditionMet(c:Condition,current:number|null,previous:number|nul
     case "CROSS_BELOW":return previous>=c.threshold&&current<c.threshold;
   }
 }
-export function assessStrategy(strategy:Strategy,candles:Candle[]){
-  const warmup=Math.max(...strategy.conditions.map(c=>c.indicator==="EVERY_BAR"||c.indicator==="PRICE_LEVEL"?1:c.indicator==="MACD_HIST"?3*26+9:["CHANGE_PCT","PRICE_VS_SMA","BB_PERCENT_B","CLOSE_VS_PRIOR_HIGH","CLOSE_VS_PRIOR_LOW"].includes(c.indicator)?c.period+1:3*c.period+1));
-  if(candles.length<=warmup)throw new Error("Not enough completed candles for indicator warm-up.");
-  const series=strategy.conditions.map(c=>indicatorValues(candles.map(b=>b.close),c,candles));
-  const history=candles.slice(warmup).map((b,j)=>{
-    const i=j+warmup;
-    const checks=strategy.conditions.map((c,k)=>({condition:c,current:series[k][i],previous:series[k][i-1],passed:conditionMet(c,series[k][i],series[k][i-1])}));
-    const evaluable=checks.every(c=>c.current!==null&&c.previous!==null&&Number.isFinite(c.current)&&Number.isFinite(c.previous));
-    return {...b,matched:evaluable&&(strategy.logic==="OR"?checks.some(c=>c.passed):checks.every(c=>c.passed)),checks};
+export type CandleFrames=Partial<Record<Timeframe,Candle[]>>;
+export type RawFrames=Partial<Record<Timeframe,unknown>>;
+/** Fetch real provider bars for each distinct timeframe; never synthesize higher bars. */
+export async function fetchStrategyCandles<S extends string,L extends number>(strategy:Strategy,symbol:S,limit:L,fetcher:(p:{symbol:S;timeframe:Timeframe;limit:L})=>Promise<unknown>){
+  const timeframes=[...new Set([strategy.timeframe,...strategy.conditions.map(c=>c.timeframe??strategy.timeframe)])];
+  const entries=await Promise.all(timeframes.map(async timeframe=>[timeframe,await fetcher({symbol,timeframe,limit})] as const));
+  return Object.fromEntries(entries) as RawFrames;
+}
+export function higherCandles(strategy:Strategy,raw:RawFrames,now:number):CandleFrames{
+  const timeframes=[...new Set(strategy.conditions.flatMap(c=>c.timeframe&&c.timeframe!==strategy.timeframe?[c.timeframe]:[]))];
+  return Object.fromEntries(timeframes.map(frame=>[frame,closedCandles(raw[frame],frame,now)]));
+}
+const warmupFor=(c:Condition)=>c.indicator==="EVERY_BAR"||c.indicator==="PRICE_LEVEL"?1:c.indicator==="MACD_HIST"?87:["CHANGE_PCT","PRICE_VS_SMA","BB_PERCENT_B","CLOSE_VS_PRIOR_HIGH","CLOSE_VS_PRIOR_LOW"].includes(c.indicator)?c.period+1:3*c.period+1;
+export function assessStrategy(strategy:Strategy,candles:Candle[],higher:CandleFrames={}){
+  const step=frameMs[strategy.timeframe];
+  const series=strategy.conditions.map(c=>{
+    const frame=c.timeframe??strategy.timeframe,duration=frameMs[frame];
+    const bars=frame===strategy.timeframe?candles:higher[frame];
+    if(!bars||duration<step||bars.length<=warmupFor(c))throw new Error("Not enough completed "+frame+" candles for indicator warm-up.");
+    const index=new Map(bars.map((b,i)=>[b.timestamp,i]));
+    return {duration,index,values:indicatorValues(bars.map(b=>b.close),c,bars),warmup:warmupFor(c)};
   });
-  const latest=history.at(-1)!;
-  if(latest.checks.some(c=>c.current===null||c.previous===null||!Number.isFinite(c.current)||!Number.isFinite(c.previous)))throw new Error("Latest indicator values unavailable.");
-  return {history,latest,matches:history.filter(x=>x.matched).length};
+  const history=candles.map(b=>{
+    const end=b.timestamp+step;
+    const checks=strategy.conditions.map((c,k)=>{
+      const {duration,index,values,warmup}=series[k];
+      const expected=Math.floor(end/duration)*duration-duration;
+      const i=index.get(expected);
+      const current=i!==undefined&&i>=warmup?values[i]:null,previous=i!==undefined&&i>=warmup?values[i-1]:null;
+      const passed=conditionMet(c,current,previous)&&(!c.operator.startsWith("CROSS_")||end%duration===0);
+      return {condition:c,current,previous,passed};
+    });
+    const evaluable=checks.every(c=>c.current!==null&&c.previous!==null&&Number.isFinite(c.current)&&Number.isFinite(c.previous));
+    return {...b,matched:evaluable&&(strategy.logic==="OR"?checks.some(c=>c.passed):checks.every(c=>c.passed)),checks,evaluable};
+  });
+  const latest=history.at(-1);
+  if(!latest?.evaluable)throw new Error("Latest indicator values unavailable; check timeframe history.");
+  // Drop initial unavailable warm-up; later unavailable values never match.
+  const first=history.findIndex(b=>b.evaluable);
+  const ready=history.slice(first);
+  const clean=ready.map(({evaluable,...b})=>b);
+  return {history:clean,latest:clean.at(-1)!,matches:clean.filter(x=>x.matched).length};
 }
 
 /** Order handoff requires the newest fully closed interval, not merely a historical match. */

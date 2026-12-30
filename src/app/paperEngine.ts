@@ -1,6 +1,6 @@
 /** Forward-only virtual candle execution. No wallet or live order dependencies. */
-import {completedOhlc,validateBacktestSettings,closeValue,trigger,type BacktestSettings,type SimPosition,type SimTrade} from "./backtest.ts";
-import {assessStrategy,frameMs,parseStrategyProposal,type Strategy} from "./strategyEngine.ts";
+import {completedOhlc,validateBacktestSettings,closeValue,trigger,managedStop,type BacktestSettings,type SimPosition,type SimTrade} from "./backtest.ts";
+import {assessStrategy,frameMs,parseStrategyProposal,type Strategy,type CandleFrames} from "./strategyEngine.ts";
 import type {ScanLimit} from "./marketScanner.ts";
 export const MAX_PAPER_RUNS=4;
 export type PaperStatus="RUNNING"|"DRAINING"|"STOPPED";
@@ -12,11 +12,11 @@ export function initialPaperState(settings:BacktestSettings):PaperState{
 export function stopPaper(run:PaperRun){
   return {status:run.state.position?"DRAINING" as const:"STOPPED" as const,state:{...run.state,queuedEntry:null}};
 }
-export function advancePaper(run:PaperRun,raw:unknown,now:number){
+export function advancePaper(run:PaperRun,raw:unknown,now:number,higher:CandleFrames={}){
   const strategy=parseStrategyProposal({strategy:run.strategy,reason:"Paper simulation"}).strategy!;
   const cfg=validateBacktestSettings(run.settings,strategy.direction);
   const step=frameMs[strategy.timeframe],bars=completedOhlc(raw,strategy.timeframe,now);
-  const scan=assessStrategy(strategy,bars),latest=bars.at(-1)!;
+  const scan=assessStrategy(strategy,bars,higher),latest=bars.at(-1)!;
   // Never create a new order from stale historical data. Existing positions may catch up
   // only with contiguous observed candles from the last committed checkpoint.
   if(latest.timestamp!==Math.floor(now/step)*step-step)throw new Error("Latest completed candle unavailable.");
@@ -49,7 +49,7 @@ export function advancePaper(run:PaperRun,raw:unknown,now:number){
         state.count++;if(netPnl>0)state.wins++;state.realized+=netPnl;
         state.trades=[{entryAt:p.entryAt,exitBar:b.timestamp,entryPrice:p.entryPrice,exitPrice:v.fill,notional:p.notional,netPnl,fees:p.entryFee+v.exitFee,reason:v.exhausted?"MARGIN":decision.reason,bars:held},...state.trades].slice(0,40);
         state.position=null;
-      }
+      }else state.position=managedStop(p,b.close,side,cfg);
     }
     state.equity=Math.max(0,state.cash+(state.position?closeValue(state.position,b.close,side,slippage,fee,cfg.collateral).pnl:0));
     state.peak=Math.max(state.peak,state.equity);

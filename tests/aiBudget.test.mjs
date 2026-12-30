@@ -75,3 +75,17 @@ test("preflight runs with execution disabled and never writes a reservation; act
   assert.throws(()=>parseBudgetAction({...request,mode:"check",extra:true}));
   assert.throws(()=>parseBudgetAction({mode:"check"}));
 });
+
+test("server preflight independently checks higher timeframe and blocks missing or nonmatching higher data",async()=>{
+  const {verifyReservationSignal}=await import("../src/app/aiBudget.ts");
+  const strategy={market:"BTC",timeframe:"1h",direction:"LONG",logic:"AND",conditions:[
+    {indicator:"PRICE_LEVEL",period:1,operator:"ABOVE",threshold:100},
+    {indicator:"PRICE_LEVEL",period:1,operator:"ABOVE",threshold:200,timeframe:"4h"}]};
+  const data=(step)=>Array.from({length:250},(_,i)=>({timestamp:(Math.floor(now/step)*step+(i-249)*step)/1000,close:100+i}));
+  const req={strategy,historyLimit:250,close:348};
+  const calls=[];
+  await verifyReservationSignal(req,key,async p=>{calls.push(p.timeframe);return data(p.timeframe==="1h"?3600000:14400000);},()=>now);
+  assert.deepEqual(calls.sort(),["1h","4h"]);
+  await assert.rejects(verifyReservationSignal(req,key,async p=>p.timeframe==="1h"?data(3600000):data(14400000).map(b=>({...b,close:100})),()=>now),/No matching/);
+  await assert.rejects(verifyReservationSignal(req,key,async p=>p.timeframe==="1h"?data(3600000):undefined,()=>now),/unavailable/);
+});

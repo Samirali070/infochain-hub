@@ -66,3 +66,18 @@ test("reject invalid settings, malformed OHLC, gaps, stale data, and insufficien
   assert.throws(()=>completedOhlc(data,"1h",now+step*8));
   assert.throws(()=>runBacktest(data,{...strategy,conditions:[{indicator:"RSI",period:14,operator:"ABOVE",threshold:50}]},cfg,now));
 });
+
+test("break-even is never retroactive, and costs remain in realized PnL",()=>{
+  const r=run([...prefix,bar(100,105,95,106),bar(104,100,99,105)],{...cfg,breakEvenAfterPct:3,stopPct:10,targetPct:50,feeBps:10});
+  assert.equal(r.trades[0].reason,"STOP");
+  near(r.trades[0].exitPrice,100);
+  near(r.trades[0].netPnl,-.2);
+  assert.throws(()=>run(prefix,{...cfg,trailPct:-1}));
+  assert.throws(()=>run(prefix,{...cfg,breakEvenAfterPct:null}));
+});
+test("trailing stops tighten only on completed closes; long/short mirror and gaps remain adverse",()=>{
+  const long=run([...prefix,bar(100,110,96,112),bar(110,108,106,111),bar(103)],{...cfg,trailPct:5,targetPct:50});
+  assert.equal(long.trades[0].reason,"STOP");near(long.trades[0].exitPrice,103);
+  const short=run([...prefix,bar(100,90,88,104),bar(90,92,89,93),bar(97)],{...cfg,trailPct:5,targetPct:50},{...strategy,direction:"SHORT"});
+  assert.equal(short.trades[0].reason,"STOP");near(short.trades[0].exitPrice,97);
+});

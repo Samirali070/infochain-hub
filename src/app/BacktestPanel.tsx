@@ -2,7 +2,7 @@
 import {useRef,useState} from "react";
 import {sdk} from "./gmx";
 import {defaultBacktestSettings,runBacktest,validateBacktestSettings,type BacktestSettings,type BacktestResult} from "./backtest";
-import type {Strategy} from "./strategyEngine";
+import {fetchStrategyCandles,higherCandles,type Strategy} from "./strategyEngine";
 import type {ScanLimit} from "./marketScanner";
 
 const fmt=(n:number)=>n.toLocaleString("en-US",{maximumFractionDigits:2});
@@ -17,7 +17,9 @@ const labels:{key:keyof BacktestSettings;label:string;min:number;max:number;step
   {key:"targetPct",label:"Take profit (%)",min:.01,max:500,step:.1},
   {key:"maxBars",label:"Max holding bars",min:1,max:1000,step:1},
   {key:"feeBps",label:"Fee / side (bps)",min:0,max:100,step:1},
-  {key:"slippageBps",label:"Slippage / side (bps)",min:0,max:500,step:1}
+  {key:"slippageBps",label:"Slippage / side (bps)",min:0,max:500,step:1},
+  {key:"breakEvenAfterPct",label:"Break-even after (%)",min:0,max:90,step:.1},
+  {key:"trailPct",label:"Trailing distance (%)",min:0,max:90,step:.1}
 ];
 function EquityChart({result}:{result:BacktestResult}){
   const values=result.equity.map(p=>p.equity),lo=Math.min(...values),hi=Math.max(...values);
@@ -48,8 +50,9 @@ export default function BacktestPanel({strategy,limit,enabled,busy}:{strategy:St
     try{
       if(Object.values(values).some(v=>!v.trim()))throw new Error("Complete all simulation inputs.");
       const cfg=validateBacktestSettings(Object.fromEntries(Object.entries(values).map(([k,v])=>[k,Number(v)])) as BacktestSettings,strategy.direction);
-      const raw=await sdk.fetchOhlcv({symbol:strategy.market,timeframe:strategy.timeframe,limit});
-      setResult(runBacktest(raw,strategy,cfg,Date.now()));
+      const raw=await fetchStrategyCandles(strategy,strategy.market,limit,p=>sdk.fetchOhlcv(p));
+      const now=Date.now();
+      setResult(runBacktest(raw[strategy.timeframe],strategy,cfg,now,higherCandles(strategy,raw,now)));
     }catch(e){setError(e instanceof Error?e.message.slice(0,200):"Backtest unavailable.");}
     finally{lock.current=false;setRunning(false);}
   }
@@ -67,8 +70,9 @@ export default function BacktestPanel({strategy,limit,enabled,busy}:{strategy:St
     </summary>
     <div className="px-4 pb-4 space-y-3">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {labels.map(f=><label className="text-[10px] text-zinc-400" key={f.key}>{f.label}<input className={input} type="number" step={f.step} min={f.min} max={f.key==="targetPct"&&strategy.direction==="SHORT"?99:f.max} value={values[f.key]} onChange={e=>edit(f.key,e.target.value)} disabled={disabled}/></label>)}
+        {labels.slice(0,8).map(f=><label className="text-[10px] text-zinc-400" key={f.key}>{f.label}<input className={input} type="number" step={f.step} min={f.min} max={f.key==="targetPct"&&strategy.direction==="SHORT"?99:f.max} value={values[f.key]} onChange={e=>edit(f.key,e.target.value)} disabled={disabled}/></label>)}
       </div>
+      <details className="text-[10px] text-zinc-400"><summary className="cursor-pointer text-cyan-200">Position management</summary><div className="grid grid-cols-2 gap-2 mt-2">{labels.slice(8).map(f=><label className="text-[10px] text-zinc-400" key={f.key}>{f.label}<input className={input} type="number" step={f.step} min={f.min} max={f.key==="targetPct"&&strategy.direction==="SHORT"?99:f.max} value={values[f.key]} onChange={e=>edit(f.key,e.target.value)} disabled={disabled}/></label>)}</div><p className="mt-2">0 = off. Updates at close for the next bar; break-even excludes costs.</p></details>
       <p className="text-[10px] text-zinc-400">Editable simulation assumptions, not live GMX fees. {limit} candles requested · 100 bps = 1%.</p>
       <button className="w-full border border-cyan-700 bg-cyan-950/30 px-3 py-2 text-[10px] font-bold tracking-wider text-cyan-200 hover:border-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed" disabled={disabled} onClick={run}>{running?"RUNNING…":"RUN BACKTEST"}</button>
       {error&&<p role="alert" className="text-[11px] text-red-300">{error}</p>}
@@ -89,7 +93,7 @@ export default function BacktestPanel({strategy,limit,enabled,busy}:{strategy:St
       </div>}
       <details className="text-[10px] text-zinc-400">
         <summary className="cursor-pointer">Simulation assumptions & limitations</summary>
-        <p className="mt-2 leading-relaxed">GMX Sepolia-configured OHLC only. Closed signals enter next candle open; one fixed-margin position at a time. Stop/target distances use entry fill price. Same-bar ambiguity favors the stop; adverse gaps fill at open, favorable gaps at target. Exit at max holding bars or end of history. Fees and adverse slippage modeled per side; drawdown sampled at candle close. Margin exhaustion is an isolated collateral-loss proxy, not GMX liquidation. No funding, borrowing, keeper/gas fees, liquidity/market impact or actual fills. Historical performance does not predict future returns.</p>
+        <p className="mt-2 leading-relaxed">GMX Sepolia-configured OHLC only. Closed signals enter next candle open; one fixed-margin position at a time. Stop/target distances use entry fill price. Break-even moves stop to gross entry when the configured favorable close move is reached; fees/slippage still apply. Trailing activates after a favorable close move of its distance, then tightens only at completed closes for subsequent bars. Neither loosens the stop. Same-bar ambiguity favors the stop; adverse gaps fill at open, favorable gaps at target. Exit at max holding bars or end of history. Fees and adverse slippage modeled per side; drawdown sampled at candle close. Margin exhaustion is an isolated collateral-loss proxy, not GMX liquidation. No funding, borrowing, keeper/gas fees, liquidity/market impact or actual fills. Historical performance does not predict future returns.</p>
       </details>
       <p className="text-[10px] text-amber-300">Research only · no orders or wallet actions. Funding, gas and actual GMX liquidation not modeled.</p>
     </div>
