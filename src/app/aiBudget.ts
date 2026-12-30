@@ -59,3 +59,28 @@ export async function verifyReservationSignal(
   const assessment=assessStrategy(strategy,closedCandles(candles,strategy.timeframe,now));
   requireCurrentSignal(strategy,assessment.latest,now,{timestamp,close:r.close});
 }
+
+/** An explicit review request never reserves funds. Legacy four-field requests remain submission attempts. */
+export function parseBudgetAction(raw:unknown) {
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid reservation.");
+  const r=raw as Record<string,unknown>,keys=["intent","slippage","signalKey","signal"];
+  if(!keys.every(k=>Object.hasOwn(r,k)))throw Error("Invalid reservation.");
+  if(Object.keys(r).length===4)return {mode:"reserve" as const,...{intent:r.intent,slippage:r.slippage,signalKey:r.signalKey,signal:r.signal}};
+  if(Object.keys(r).length===5&&r.mode==="check")return {mode:"check" as const,...{intent:r.intent,slippage:r.slippage,signalKey:r.signalKey,signal:r.signal}};
+  throw Error("Invalid reservation.");
+}
+
+export async function checkBudgetAction(
+  budget:Budget,action:ReturnType<typeof parseBudgetAction>,executionEnabled:boolean,
+  fetchCandles:Parameters<typeof verifyReservationSignal>[2],
+  commit:(patch:ReturnType<typeof reserveBudget>)=>Promise<boolean>,clock=Date.now
+) {
+  if(action.mode==="reserve"&&!executionEnabled)throw Error("AI execution pilot disabled.");
+  const {intent,slippage,signalKey,signal}=action;
+  reserveBudget(budget,intent,slippage,signalKey,clock());
+  await verifyReservationSignal(signal,signalKey,fetchCandles,clock);
+  const patch=reserveBudget(budget,intent,slippage,signalKey,clock());
+  if(action.mode==="check")return {ok:true,reviewOnly:true} as const;
+  if(!await commit(patch))throw Error("Concurrent reservation. Review history.");
+  return {ok:true} as const;
+}

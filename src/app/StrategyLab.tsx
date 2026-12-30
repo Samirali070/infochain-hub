@@ -42,13 +42,13 @@ function SignalChart({result}:{result:Assessment}){
   </div>;
 }
 type Draft=ReturnType<typeof strategyEntry>;
-type Reviewed=Draft & {quote:AiPerpReview; signal:{timestamp:number;close:number}};
+type Reviewed=Draft & {quote:AiPerpReview; signal:{timestamp:number;close:number}; serverVerified:boolean};
 const numberInput="mt-1 w-full border border-zinc-700 bg-[#07090c] px-2 py-2 text-[12px] text-white outline-none focus:border-cyan-500";
 async function scanStrategy(strategy:Strategy,limit:ScanLimit){
   const raw=await sdk.fetchOhlcv({symbol:strategy.market,timeframe:strategy.timeframe,limit});
   return assessStrategy(strategy,closedCandles(raw,strategy.timeframe,Date.now()));
 }
-export default function StrategyLab({initialPrompt,agentName,address,policy,enabled,executionEnabled,loginRequired,login,refresh,loginBusy}:{initialPrompt?:string;agentName:string;address:string;policy:ProposalPolicy;enabled:boolean;executionEnabled:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
+export default function StrategyLab({initialPrompt,agentName,address,policy,enabled,executionEnabled,budgetSaved,loginRequired,login,refresh,loginBusy}:{initialPrompt?:string;agentName:string;address:string;policy:ProposalPolicy;enabled:boolean;executionEnabled:boolean;budgetSaved:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
   const [prompt,setPrompt]=useState(initialPrompt?.trim() ? initialPrompt : examples[0].prompt);
   const [proposal,setProposal]=useState<StrategyProposal|null>(null);
   const [result,setResult]=useState<Assessment|null>(null);
@@ -121,7 +121,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   const alreadyAttempted=attempted.includes(signalKey);
   const canReview=!!draft&&!!result&&currentMatch&&!alreadyAttempted&&checks.every(c=>c.passed)&&enabled;
   const reviewMatches=!!review&&!!draft&&JSON.stringify(review.intent)===JSON.stringify(draft.intent)&&review.slippage===draft.slippage;
-  const canApprove=canReview&&reviewMatches&&!!review&&isFreshQuote(review.quote.stamp,Math.max(clock,Date.now()))&&isFreshQuote(review.quote.checkedAt,Math.max(clock,Date.now()))&&executionEnabled;
+  const canApprove=canReview&&reviewMatches&&!!review&&review.serverVerified&&budgetSaved&&isFreshQuote(review.quote.stamp,Math.max(clock,Date.now()))&&isFreshQuote(review.quote.checkedAt,Math.max(clock,Date.now()))&&executionEnabled;
 
   async function verifySignal(s:Strategy,expected:{timestamp:number;close:number},d:Draft){
     const p=latestPolicy.current;
@@ -135,9 +135,14 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
     lock.current=true;clearReview();setBusy("review");
     try{
       await verifySignal(s,expected,d);
+      if(budgetSaved){
+        const res=await fetch("/api/ai/budget",{method:"POST",headers:{"Content-Type":"application/json","x-infochain-wallet":address},body:JSON.stringify({mode:"check",intent:d.intent,slippage:d.slippage,signalKey,signal:{strategy:s,historyLimit,close:expected.close}}),signal:AbortSignal.timeout(18000)});
+        const data=await res.json();
+        if(!res.ok||data.ok!==true||data.reviewOnly!==true)throw Error(typeof data.error==="string"?data.error:"Server preflight unavailable.");
+      }
       const quote=await reviewAiPerp(address,d.intent,{...latestPolicy.current,maxSlippage:d.slippage});
       requireCurrentSignal(s,result.latest,Date.now(),expected);
-      setReview({...d,quote,signal:expected});
+      setReview({...d,quote,signal:expected,serverVerified:budgetSaved});
     }catch(e){setOrderError(e instanceof Error?e.message:"Live review failed.");}
     finally{lock.current=false;setBusy(null);}
   }
@@ -210,6 +215,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         <button className={primary+" w-full"} disabled={!canReview||!!busy} onClick={reviewOrder}>{busy==="review"?"RECHECKING SIGNAL AND GMX…":"CHECK SIGNAL & LIVE GUARDRAILS"}</button>
         {review&&reviewMatches&&<div className="border border-cyan-800 p-3 space-y-2 text-[11px]">
           <div className="text-cyan-200 font-bold">LIVE REVIEW SNAPSHOT</div>
+          <p className={review.serverVerified?"text-emerald-300":"text-amber-300"}>{review.serverVerified?"Server signal + saved AI limits: PASS · no reservation made.":"Server preflight not run · save AI limits, then review again."}</p>
           {[["Oracle midpoint",fmt(review.quote.mark)+" USD"],["Entry price bound",fmt(review.quote.priceUsd)+" USD"],["Est. liquidation",review.quote.liquidation===undefined?"Unavailable":fmt(review.quote.liquidation)+" USD"],["Available collateral",fmt(review.quote.balance)+" USDC"],["Initial fees",review.quote.minFee+" ETH + gas"],["Collateral approval",review.quote.allowanceReady?"Ready":"Required"]].map(([k,v])=><div key={k} className="flex justify-between gap-2"><span className="text-zinc-400">{k}</span><span className="text-white">{v}</span></div>)}
           <p className="text-zinc-400">Checked {new Date(review.quote.checkedAt).toLocaleTimeString()} · expires within 60 seconds. GMX may still cancel or fail to execute orders.</p>
         </div>}

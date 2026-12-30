@@ -51,3 +51,27 @@ test("server reservation checks current matched rules independently, rejects cha
   let t=now;
   await assert.rejects(verifyReservationSignal(proof,key,async()=>{t+=3600000;return rows;},()=>t),/No matching/);
 });
+
+test("preflight runs with execution disabled and never writes a reservation; actual attempts still require flag and CAS",async()=>{
+  const {parseBudgetAction,checkBudgetAction}=await import("../src/app/aiBudget.ts");
+  const strategy={market:"BTC",timeframe:"1h",direction:"LONG",conditions:[{indicator:"CHANGE_PCT",period:1,operator:"ABOVE",threshold:0}]};
+  const rows=Array.from({length:250},(_,i)=>({timestamp:(start+(i-248)*3600000)/1000,close:100+i}));
+  const request={intent:order,slippage:.5,signalKey:key,signal:{strategy,historyLimit:250,close:348}};
+  const before=structuredClone(budget);
+  let reads=0,writes=0;
+  const fetchCandles=async()=>{reads++;return rows;};
+  const commit=async patch=>{writes++;assert.equal(patch.spent_cents,500);return true;};
+  const action=parseBudgetAction({...request,mode:"check"});
+  assert.deepEqual(await checkBudgetAction(budget,action,false,fetchCandles,commit,()=>now),{ok:true,reviewOnly:true});
+  assert.equal(reads,1);assert.equal(writes,0);assert.deepEqual(budget,before);
+  await assert.rejects(checkBudgetAction(budget,parseBudgetAction(request),false,fetchCandles,commit,()=>now),/disabled/);
+  assert.equal(reads,1);assert.equal(writes,0);
+  await assert.rejects(checkBudgetAction(budget,parseBudgetAction({...request,mode:"check",signal:{...request.signal,close:349}}),false,fetchCandles,commit,()=>now),/changed/);
+  assert.equal(writes,0);
+  await assert.rejects(checkBudgetAction(budget,parseBudgetAction(request),true,fetchCandles,async()=>false,()=>now),/Concurrent/);
+  assert.deepEqual(await checkBudgetAction(budget,parseBudgetAction(request),true,fetchCandles,commit,()=>now),{ok:true});
+  assert.equal(writes,1);
+  assert.throws(()=>parseBudgetAction({...request,mode:"reserve"}));
+  assert.throws(()=>parseBudgetAction({...request,mode:"check",extra:true}));
+  assert.throws(()=>parseBudgetAction({mode:"check"}));
+});
