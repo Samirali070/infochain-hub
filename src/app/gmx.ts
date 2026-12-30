@@ -1,9 +1,10 @@
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 import {receiptOutcome} from "./txLifecycle";
+import {strictSigner,assertWalletContext} from "./walletAccess";
 import { chainAllows } from "./chain";
 import { reviewCloseBatch, samePosition, positionSize, closeSize, requestedReductionObserved } from "./closeReview";
 import { estimateEntryLiquidation, validateTriggers } from "./triggerValidation";
-import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits, type JsonRpcSigner } from "ethers";
+import { Contract, ZeroAddress, ZeroHash, parseUnits, type JsonRpcSigner } from "ethers";
 
 export const sdk = new GmxApiSdk({ chainId: 421614 });
 const ROUTER = "0x3Fb6d5429612588510341eA60AacC282dB264295";
@@ -26,14 +27,6 @@ import { localProposalChecks, type TradingIntent, type ProposalPolicy } from "./
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export type Position = { indexName: string; marketAddress: string; collateralTokenAddress: string; isLong: boolean; sizeInUsd: bigint | string; markPrice: bigint | string; liquidationPrice?: bigint | string | number };
-
-async function wallet() {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const eth = (window as any).ethereum;
-  if (!eth) throw new Error("Install MetaMask first.");
-  await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x66eee" }] });
-  return new BrowserProvider(eth).getSigner();
-}
 
 export async function marketInfo(name: "BTC" | "ETH" | "LINK") {
   const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
@@ -154,7 +147,7 @@ async function send(user: string, ...orders: Order[]) {
 }
 
 async function sendUnchecked(user: string, ...orders: Order[]) {
-  return sendWithSigner(user, await wallet(), orders);
+  return sendWithSigner(user, await strictSigner(user), orders);
 }
 
 async function sendWithSigner(user: string, signer: JsonRpcSigner, orders: Order[], beforeSend?: () => Promise<void>) {
@@ -182,6 +175,7 @@ async function sendWithSigner(user: string, signer: JsonRpcSigner, orders: Order
     let broadcast = false;
     try {
       if (beforeSend) await beforeSend();
+      await assertWalletContext(window.ethereum,user);
       const tx = await router.multicall(calls, { value: fee * BigInt(orders.length), ...gas() });
       broadcast = true;
       // Once broadcast, never retry a transaction on a receipt/wait error.
@@ -242,12 +236,16 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
     if (existing) throw new Error("Position already exists. Set SL/TP after the increase executes.");
   }
 
-  const signer = await wallet();
+  const signer = await strictSigner(user);
   if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
   const amount = parseUnits(margin.toFixed(2), m.usdc.decimals);
   const token = new Contract(m.usdc.address, ERC20, signer);
   if ((await token.balanceOf(user)) < amount) throw new Error("Not enough USDC.SG in your wallet.");
-  if ((await token.allowance(user, SPENDER)) < amount) await (await token.approve(SPENDER, amount, gas())).wait();
+  if ((await token.allowance(user, SPENDER)) < amount) {
+    await assertWalletContext(window.ethereum,user);
+    const receipt=await (await token.approve(SPENDER, amount, gas())).wait();
+    if(receipt?.status!==1)throw Error("Token approval not verified.");
+  }
   if (!(await chainAllows(user, margin, leverage))) throw new Error("Blocked by on-chain guardrails.");
   const size = parseUnits((margin * leverage).toFixed(2), 30);
   const scale = BigInt("1" + "0".repeat(m.decimals));
@@ -374,7 +372,7 @@ export async function setTriggers(p: Position, user: string, sl: number, tp: num
   const liquidation = p.liquidationPrice === undefined ? undefined : Number(p.liquidationPrice) / 1e30;
   validateTriggers(p.isLong, mark, liquidation, sl, tp);
 
-  const signer = await wallet();
+  const signer = await strictSigner(user);
   if (!same(await signer.getAddress(), user)) throw new Error("Wrong wallet account selected.");
   const [markets, tokens] = await Promise.all([sdk.fetchMarkets(), sdk.fetchTokens()]);
   const market = markets.find((m) => same(m.marketTokenAddress, p.marketAddress));
@@ -394,16 +392,6 @@ export async function setTriggers(p: Position, user: string, sl: number, tp: num
 
 // Strict AI pilot: no auto network switching, no mainnet price fallback.
 export type PerpIntent = Extract<TradingIntent, { action: "OPEN_PERP" }>;
-async function strictSigner(user: string) {
-  const eth = window.ethereum;
-  if (!eth || !/^0x[0-9a-f]{40}$/i.test(user)) throw new Error("Connect your testnet wallet.");
-  const accounts = await eth.request({ method: "eth_accounts" });
-  if (!accounts[0] || !same(accounts[0], user) || await eth.request({ method: "eth_chainId" }) !== "0x66eee") throw new Error("Wallet or network changed.");
-  const provider = new BrowserProvider(eth);
-  const signer = await provider.getSigner(user);
-  if (!same(await signer.getAddress(), user)) throw new Error("Wallet changed.");
-  return signer;
-}
 export async function reviewAiPerp(user: string, intent: PerpIntent, policy: ProposalPolicy) {
   if (localProposalChecks(intent, policy).some(c => !c.passed)) throw new Error("Local guardrails block this proposal.");
   if (!exactCents(intent.collateral_usdc) || !exactCents(intent.collateral_usdc * intent.leverage) ||

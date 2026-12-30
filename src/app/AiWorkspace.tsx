@@ -2,7 +2,7 @@
 import StrategyLab from "./StrategyLab";
 import { hasIndicatorRules } from "./orderSettings";
 import { useEffect, useRef, useState } from "react";
-import { hexlify, toUtf8Bytes } from "ethers";
+import {ensureWalletLogin} from "./walletAccess";
 import {combinedPolicy,localLimits,dayKey,type Budget} from "./aiBudget";
 import type { ProposalPolicy } from "./aiIntent";
 
@@ -40,13 +40,7 @@ export default function AiWorkspace({ agentName, initialPrompt, address, chainId
     if (!testnet || lock.current || !window.ethereum) return;
     lock.current = true; setBusy(true); setError("");
     try {
-      const [current] = await window.ethereum.request({ method: "eth_accounts" });
-      if (!current || current.toLowerCase() !== address.toLowerCase()) throw new Error("Wallet changed.");
-      const time = Date.now();
-      const message = `InfoChain login on ${location.host}\nAddress: ${current.toLowerCase()}\nTime: ${time}`;
-      const signature = await window.ethereum.request({ method: "personal_sign", params: [hexlify(toUtf8Bytes(message)), current] });
-      const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: current, time, signature }) });
-      if (!r.ok) throw new Error("Wallet login failed.");
+      await ensureWalletLogin(address);
       await refresh();
     } catch { setError("Wallet login cancelled or unavailable."); }
     finally { lock.current = false; setBusy(false); }

@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useState } from "react";
-import { BrowserProvider, Contract, JsonRpcProvider, formatEther, hexlify, toUtf8Bytes } from "ethers";
+import { useEffect, useState, useRef } from "react";
+import { Contract, JsonRpcProvider, formatEther } from "ethers";
+import {ensureWalletLogin} from "./walletAccess";
 import { sdk, marketInfo } from "./gmx";
 
 type Log = { id: number; address: string; action: string; created_at: string };
@@ -9,9 +10,10 @@ const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 export default function Portfolio({ address }: { address: string }) {
   const [d, setD] = useState<{ open: number; done: number; eth: number; usdc: number } | null>(null);
   const [me, setMe] = useState<{ owner: boolean; logs: Log[]; available?:boolean } | null>(null);
+  const loginLock=useRef(false);
   const [msg, setMsg] = useState("");
 
-  const loadLogs = () => fetch("/api/logs").then((r) => (r.ok ? r.json() : null)).then(setMe).catch(() => setMe(null));
+  const loadLogs = () => fetch("/api/logs?address="+encodeURIComponent(address),{cache:"no-store"}).then((r) => (r.ok ? r.json() : null)).then(setMe).catch(() => setMe(null));
 
   useEffect(() => {
     if (!address) return;
@@ -36,20 +38,14 @@ export default function Portfolio({ address }: { address: string }) {
   }, [address]);
 
   async function login() {
+    if(loginLock.current)return;
+    loginLock.current=true;
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const eth = (window as any).ethereum;
-      const user = await (await new BrowserProvider(eth).getSigner()).getAddress();
-      const time = Date.now();
-      const message = `InfoChain login on ${location.host}\nAddress: ${user.toLowerCase()}\nTime: ${time}`;
-      const signature = await eth.request({ method: "personal_sign", params: [hexlify(toUtf8Bytes(message)), user] });
-      const r = await fetch("/api/login", { method: "POST", body: JSON.stringify({ address: user, time, signature }) });
-      const body = await r.json();
-      setMsg(!r.ok ? body.error : body.logged === "ok" ? "Logged in." : `Logged in, but not saved: ${body.logged}`);
+      await ensureWalletLogin(address);
+      setMsg("Logged in.");
       loadLogs();
-    } catch {
-      setMsg("Login cancelled.");
-    }
+    } catch { setMsg("Login cancelled or unavailable."); }
+    finally { loginLock.current=false; }
   }
 
   if (!address) return null;

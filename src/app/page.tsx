@@ -8,6 +8,8 @@ import PaperTrading from './PaperTrading';
 import TradeNav from './TradeNav';
 import { closeAll } from './gmx';
 import { validateAiIntent, type SpotParams, type TradingIntent } from './aiIntent';
+import TelegramSettings from './TelegramSettings';
+import {assertWalletContext} from './walletAccess';
 import { saveChainLimits, setChainKill, readChain, chainAllows } from './chain';
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
@@ -1067,6 +1069,7 @@ export default function App() {
   const [chainState, setChainState] = useState<{ maxTrade: number; maxLev: number; killed: boolean } | null>(null);
   const [chainPending, setChainPending] = useState(false);
   const policyActionLock = React.useRef(false);
+  const simulationLock=React.useRef(false);
   const currentWallet = React.useRef(walletAddress);
   currentWallet.current = walletAddress;
   const [killResult, setKillResult] = useState('');
@@ -1978,18 +1981,20 @@ export default function App() {
     setChainPending(true); setKillSwitchRevoked(true); setConfirmModalOpen(false);
     setKillResult('Awaiting wallet confirmation of policy stop.'); setKillTransactions([]);
     let stopHash = '';
+    let stopVerified=false;
     try {
       const confirmed = await setChainKill(true, user);
-      stopHash = confirmed.hash;
+      stopHash = confirmed.hash??"";
+      stopVerified=true;
       if (currentWallet.current !== user) return;
-      setChainState(confirmed.state); setKillTransactions([stopHash]);
+      setChainState(confirmed.state); setKillTransactions(stopHash?[stopHash]:[]);
       setKillResult('Policy stop verified. Session keys and pending GMX orders have not been revoked or cancelled.');
       notify('InfoChain policy stop verified.', 'red');
       if (mode === 'hard') {
         try {
           const result = await closeAll(user);
           if (currentWallet.current !== user) return;
-          setKillTransactions([stopHash, ...result.outcomes.flatMap(o => o.result ? [o.result.hash] : [])]);
+          setKillTransactions([...(stopHash?[stopHash]:[]), ...result.outcomes.flatMap(o => o.result ? [o.result.hash] : [])]);
           setKillResult(`Policy stopped. Remaining positions: ${result.remaining ?? 'unknown'}. Open orders: ${result.pending ?? 'unknown'}. ${result.outcomes.length} of ${result.total} close paths attempted. Keeper attribution unverified; pending GMX orders may still execute. ${result.outcomes.find(o=>o.error)?.error ?? ''}`);
         } catch {
           setKillResult('Policy stopped, but requesting or verifying GMX closes failed. Review Positions and Open Orders.');
@@ -2005,7 +2010,7 @@ export default function App() {
       if (currentWallet.current === user) {
         setAuditLogs(prev => [{ id: `log-${Date.now()}`, timestamp: nowTime(), promptHash: '—', modelId: 'policy-contract',
           intent: mode === 'hard' ? 'HARD_KILL // policy stop and close requests' : 'SOFT_KILL // policy stop',
-          status: stopHash ? 'KILL POLICY STOP VERIFIED' : 'KILL STOP UNVERIFIED', txHash: stopHash || '—' }, ...prev]);
+          status: stopVerified ? 'KILL POLICY STOP VERIFIED' : 'KILL STOP UNVERIFIED', txHash: stopHash || '—' }, ...prev]);
       }
       policyActionLock.current = false; setChainPending(false);
     }
@@ -2020,10 +2025,10 @@ export default function App() {
       const confirmed = await setChainKill(false, user);
       if (currentWallet.current !== user) return;
       setChainState(confirmed.state); setKillSwitchRevoked(false);
-      setKillTransactions([confirmed.hash]); setKillResult('Policy resumed. No session keys were re-authorized.');
+      setKillTransactions(confirmed.hash?[confirmed.hash]:[]); setKillResult('Policy resumed. No session keys were re-authorized.');
       notify('Policy resume verified.', 'emerald');
       setAuditLogs(prev => [{ id: `log-${Date.now()}`, timestamp: nowTime(), promptHash: '—', modelId: 'policy-contract',
-        intent: 'RESUME_POLICY', status: 'PASSED', txHash: confirmed.hash }, ...prev]);
+        intent: 'RESUME_POLICY', status: 'PASSED', txHash: confirmed.hash??"—" }, ...prev]);
     } catch {
       if (currentWallet.current === user) { setKillSwitchRevoked(true); setChainState(null); setKillResult('Policy resume not verified. Local stop remains active.'); }
     } finally { policyActionLock.current = false; setChainPending(false); }
@@ -2109,24 +2114,16 @@ export default function App() {
   };
 
   const handleSignAndExecute = async () => {
-    if (!walletConnected || !window.ethereum) {
-      setConfirmModalOpen(false);
-      notify('Connect your wallet first.', 'red');
-      return;
-    }
-    const message = `InfoChain test order (no funds move)\n${JSON.stringify(effectiveIntent)}\n${new Date().toISOString()}`;
-    const hex = '0x' + Array.from(new TextEncoder().encode(message), (b) => b.toString(16).padStart(2, '0')).join('');
-    if (!(await contractSaysYes())) {
-      setConfirmModalOpen(false);
-      return;
-    }
+    if(simulationLock.current)return;
+    simulationLock.current=true;
+    const user=walletAddress;
     try {
-      await window.ethereum.request({ method: 'personal_sign', params: [hex, walletAddress] });
-      performExecution();
-    } catch {
-      setConfirmModalOpen(false);
-      notify('Not signed. Nothing was executed.', 'red');
-    }
+      await assertWalletContext(window.ethereum,user);
+      if(!walletConnected||!policyEvaluation.passed||!(await contractSaysYes()))return;
+      await assertWalletContext(window.ethereum,user);
+      if(currentWallet.current===user)performExecution();
+    } catch { notify('Simulation blocked. Check wallet and network.', 'red'); }
+    finally {simulationLock.current=false;setConfirmModalOpen(false);}
   };
 
   const handleExecuteClick = () => {
@@ -2234,7 +2231,7 @@ export default function App() {
           <div className="w-full max-w-md border border-zinc-700 bg-[#0d1015] text-zinc-100">
             <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
               <span className="text-xs font-bold tracking-[0.14em] text-white">
-                HUMAN-IN-THE-LOOP // REVIEW &amp; SIGN
+                REVIEW SIMULATION
               </span>
               <span className="px-1.5 py-0.5 border border-emerald-700 bg-emerald-950/40 text-emerald-300 text-[9px]">
                 GUARDRAILS PASS
@@ -2307,7 +2304,7 @@ export default function App() {
                 </>
               ) : null}
               <div className="border border-zinc-800 bg-[#07090c] p-2.5 text-[10px] text-zinc-400">
-                Simulated execution inside your browser. Your wallet signs a message. No funds move and the trade is simulated.
+                Simulated execution inside your browser. No wallet signature or funds movement.
               </div>
             </div>
             <div className="px-4 py-3 border-t border-zinc-800 flex justify-end gap-2">
@@ -2321,7 +2318,7 @@ export default function App() {
                 onClick={handleSignAndExecute}
                 className="px-4 py-1.5 border border-emerald-600 bg-emerald-950/50 hover:bg-emerald-900/60 text-[10px] font-bold text-emerald-200 tracking-wider"
               >
-                SIGN &amp; EXECUTE (SIM) →
+                CONFIRM SIMULATION →
               </button>
             </div>
           </div>
@@ -3121,15 +3118,17 @@ export default function App() {
 
                 <button
                   onClick={async () => {
+                    if(policyActionLock.current)return;
                     try {
-                      notify('Confirm in MetaMask...', 'emerald');
+                      policyActionLock.current=true;
                       setChainPending(true);
-                      await saveChainLimits(maxTradeCap, maxLeverageCap);
+                      const result=await saveChainLimits(maxTradeCap,maxLeverageCap,walletAddress);
                       await refreshChain(true);
-                      notify('Limits saved on-chain.', 'emerald');
+                      notify(result.changed?'Limits saved on-chain.':'Limits already saved. No transaction needed.', 'emerald');
                     } catch {
                       notify('Limits were not saved.', 'red');
                     } finally {
+                      policyActionLock.current=false;
                       setChainPending(false);
                     }
                   }}
@@ -3237,7 +3236,8 @@ export default function App() {
               {killResult && <div role="status" className="border border-zinc-800 p-3 text-[11px] text-zinc-300 space-y-1">
                 <p>{killResult}</p>{killTransactions.map(hash => <a key={hash} className="block text-cyan-300 underline" href={`https://sepolia.arbiscan.io/tx/${hash}`} target="_blank" rel="noreferrer">View transaction {hash.slice(0,10)}…</a>)}
               </div>}
-              <Portfolio address={walletConnected ? walletAddress : ""} />
+              <Portfolio key={walletAddress} address={walletConnected ? walletAddress : ""} />
+              <TelegramSettings key={walletAddress} address={walletMode==="injected"&&walletChainId==="0x66eee" ? walletAddress : ""} />
               <GmxPanel address={walletConnected ? walletAddress : ""} />
             </aside>
           </div>

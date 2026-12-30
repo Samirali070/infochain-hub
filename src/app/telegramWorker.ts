@@ -1,0 +1,121 @@
+import type {PaperRun} from "./paperEngine.ts";
+export type TelegramLink={wallet:string;revision:number;challenge_hash:string|null;issued_at:number;chat_id:string|null;linked_at:number;daily:boolean;trades:boolean;kill_alerts:boolean;last_killed:boolean|null;kill_changed_at:number;last_worker_at:number};
+export type TelegramDb=<T>(table:"infochain_telegram_links"|"infochain_telegram_outbox"|"infochain_paper_runs",query:Record<string,string>,init?:RequestInit)=>Promise<T>;
+type Bot=(method:"getUpdates"|"sendMessage",body:Record<string,unknown>)=>Promise<unknown>;
+export const PAIR_MS=15*60*1000;
+const iso=(n:number)=>new Date(n).toISOString();
+const money=(n:number)=>Number.isFinite(n)?(n<0?"-":"")+"$"+Math.abs(n).toFixed(2):"unavailable";
+export async function challengeHash(code:string){
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(code))),b=>b.toString(16).padStart(2,"0")).join("");
+}
+export async function matchingChat(raw:unknown,link:TelegramLink,now:number){
+  if(!Array.isArray(raw)||!link.challenge_hash||now<link.issued_at||now-link.issued_at>PAIR_MS)return null;
+  for(const u of raw){
+    const m=u?.message;
+    if(m?.chat?.type!=="private"||!Number.isSafeInteger(m.chat.id)||m.chat.id<=0||m.from?.id!==m.chat.id||m.from?.is_bot!==false||!Number.isSafeInteger(m.date)||m.date*1000<link.issued_at-999||m.date*1000>now)continue;
+    const match=typeof m.text==="string"&&/^\/start ([A-Za-z0-9_-]{32})$/.exec(m.text);
+    if(match&&await challengeHash(match[1])===link.challenge_hash)return String(m.chat.id);
+  }
+  return null;
+}
+export function paperNotifications(runs:PaperRun[],link:TelegramLink,now:number,site:string){
+  const prefix="InfoChain · Sepolia PAPER (virtual only)\n",suffix="\nReview in InfoChain: "+site;
+  const events:{key:string;text:string}[]=[];
+  if(link.daily&&new Date(now).getUTCHours()>=8){
+    const valid=runs.every(r=>Number.isFinite(r.state.equity)&&Number.isFinite(r.state.realized));
+    const text=runs.length&&valid?
+      `Daily portfolio · ${iso(now).slice(0,10)} UTC\nVirtual equity: ${money(runs.reduce((a,r)=>a+r.state.equity,0))}\nRealized modeled PnL: ${money(runs.reduce((a,r)=>a+r.state.realized,0))}\nOpen runs: ${runs.filter(r=>r.state.position).length} · Retained runs: ${runs.length}\nMarks may be delayed; ${runs.filter(r=>r.data_status!=="OK").length} runs awaiting data or unavailable.`:
+      "Daily portfolio · "+(runs.length?"Data unavailable.":"No retained paper runs.");
+    events.push({key:"daily:"+iso(now).slice(0,10),text:prefix+text+suffix});
+  }
+  if(link.trades)for(const r of runs)for(const t of r.state.trades){
+    // No historical backfill; only exits whose candle started after linking.
+    if(t.exitBar<link.linked_at||t.exitBar>now||!Number.isFinite(t.netPnl))continue;
+    events.push({key:`exit:${r.id}:${t.entryAt}:${t.exitBar}`,text:prefix+`${r.strategy.market} ${r.strategy.direction} · virtual exit\nRealized modeled PnL: ${money(t.netPnl)}\nReason: ${t.reason}\nExit candle: ${iso(t.exitBar)}`+suffix});
+  }
+  return events;
+}
+export function telegramBot(token:string):Bot{
+  if(!/^[0-9]+:[A-Za-z0-9_-]{20,}$/.test(token))throw Error("Telegram configuration invalid.");
+  return async(method,body)=>{
+    // Never log upstream URLs, response content, or exceptions; token is in the URL.
+    try{
+      const r=await fetch("https://api.telegram.org/bot"+token+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(6000)});
+      const data=await r.json();
+      if(!r.ok||data.ok!==true)throw Error();
+      return data.result;
+    }catch{throw Error("Telegram request unavailable.");}
+  };
+}
+export async function readPolicyKill(wallet:string):Promise<boolean>{
+  if(!/^0x[0-9a-f]{40}$/.test(wallet))throw Error("Invalid owner.");
+  const r=await fetch("https://sepolia-rollup.arbitrum.io/rpc",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"eth_call",params:[{to:"0x1969eDF8B47506D91f6733E8f3d7DE9c19272d05",data:"0x20d7bec1"+wallet.slice(2).padStart(64,"0")},"latest"]}),redirect:"error",signal:AbortSignal.timeout(6000)});
+  const data=await r.json();if(!r.ok||typeof data.result!=="string"||!/^0x[0-9a-f]{192}$/i.test(data.result))throw Error("Policy unavailable.");
+  const flag=BigInt("0x"+data.result.slice(-64));if(flag!==BigInt(0)&&flag!==BigInt(1))throw Error("Policy unavailable.");
+  return flag===BigInt(1);
+}
+export async function scanTelegram(wallet:string,db:TelegramDb,bot:Bot,site:string,clock=Date.now,readKill?:(wallet:string)=>Promise<boolean>){
+  if(!/^0x[0-9a-f]{40}$/.test(wallet))throw Error("Invalid owner.");
+  const q={wallet:"eq."+wallet,limit:"1"};
+  let [link]=await db<TelegramLink[]>("infochain_telegram_links",q);
+  if(!link)return {configured:true,checked:0,sent:0,unconfirmed:0};
+  const now=clock();
+  // CAS lease prevents concurrent polls and ordinary overlapping dispatches.
+  if(now-link.last_worker_at<120000)return {configured:true,checked:0,sent:0,unconfirmed:0};
+  const [claimed]=await db<TelegramLink[]>("infochain_telegram_links",{...q,revision:"eq."+link.revision},{method:"PATCH",body:JSON.stringify({revision:link.revision+1,last_worker_at:now})});
+  if(!claimed)return {configured:true,checked:0,sent:0,unconfirmed:0};
+  link=claimed;
+  if(!link.chat_id&&link.challenge_hash&&now-link.issued_at<=PAIR_MS){
+    const updates=await bot("getUpdates",{limit:100,timeout:0,allowed_updates:["message"]});
+    if(!Array.isArray(updates))throw Error("Telegram unavailable.");
+    const chat=await matchingChat(updates,link,now);
+    if(chat){
+      // A newer pairing or disconnect wins the revision race.
+      const [paired]=await db<TelegramLink[]>("infochain_telegram_links",{...q,revision:"eq."+link.revision},{method:"PATCH",body:JSON.stringify({revision:link.revision+1,chat_id:chat,linked_at:now,challenge_hash:null,last_killed:null,kill_changed_at:0})});
+      if(!paired)return {configured:true,checked:1,sent:0,unconfirmed:0};
+      link=paired;
+    }
+    const ids=updates.map(u=>u?.update_id).filter(v=>Number.isSafeInteger(v)&&v>=0);
+    // Ack only the batch already examined. A dedicated InfoChain bot is required.
+    if(ids.length)await bot("getUpdates",{offset:Math.max(...ids)+1,limit:1,timeout:0,allowed_updates:["message"]});
+  }
+  if(!link.chat_id)return {configured:true,checked:1,sent:0,unconfirmed:0};
+  if(link.kill_alerts&&readKill){
+    let killed:boolean|undefined;
+    try{killed=await readKill(wallet);}catch{/* No fabricated state on RPC failure. */}
+    if(killed!==undefined&&killed!==link.last_killed){
+      const [updated]=await db<TelegramLink[]>("infochain_telegram_links",{...q,revision:"eq."+link.revision},{method:"PATCH",body:JSON.stringify({revision:link.revision+1,last_killed:killed,kill_changed_at:link.last_killed===null?0:now})});
+      if(!updated)return {configured:true,checked:1,sent:0,unconfirmed:0};
+      link=updated;
+    }
+  }
+  const runs=await db<PaperRun[]>("infochain_paper_runs",{wallet:"eq."+wallet,limit:"4"});
+  const events=[{key:"linked:"+link.linked_at,text:"InfoChain · Telegram connected. Paper alerts only. Manage notifications in InfoChain: "+site},...paperNotifications(runs,link,now,site)];
+  if(link.kill_alerts&&link.kill_changed_at>0)events.unshift({key:"policy:"+link.kill_changed_at,text:"InfoChain · Sepolia policy "+(link.last_killed?"STOPPED":"RESUMED")+" (observed by monitor). GMX pending orders, positions and session keys are not verified. Review in InfoChain: "+site});
+  let sent=0,unconfirmed=0;
+  const known=new Set<string>();
+  // Query only current candidate keys; no unbounded history scan or pagination cap.
+  for(let i=0;i<events.length;i+=25){
+    const keys=events.slice(i,i+25).map(e=>link.linked_at+":"+e.key);
+    const rows=await db<{event_key:string}[]>("infochain_telegram_outbox",{wallet:"eq."+wallet,event_key:"in.("+keys.join(",")+")",select:"event_key"});
+    for(const row of rows)known.add(row.event_key);
+  }
+  // Bounded work. Claim once before contacting Telegram; uncertain sends are not retried.
+  for(const event of events.slice(0,165)){
+    const key=link.linked_at+":"+event.key;
+    if(known.has(key))continue;
+    const [active]=await db<TelegramLink[]>("infochain_telegram_links",{...q,revision:"eq."+link.revision});
+    if(!active||active.chat_id!==link.chat_id)break;
+    try{await db("infochain_telegram_outbox",{}, {method:"POST",body:JSON.stringify({wallet,event_key:key,status:"claimed"})});}
+    catch{break;} // Fail closed on concurrent claim or DB failure.
+    let status:"sent"|"unconfirmed"|"skipped"="unconfirmed";
+    try{
+      const [current]=await db<TelegramLink[]>("infochain_telegram_links",{...q,revision:"eq."+link.revision});
+      if(!current||current.chat_id!==link.chat_id){status="skipped";}
+      else {await bot("sendMessage",{chat_id:link.chat_id,text:event.text,link_preview_options:{is_disabled:true}});status="sent";sent++;}
+    }catch{unconfirmed++;}
+    await db("infochain_telegram_outbox",{wallet:"eq."+wallet,event_key:"eq."+key,status:"eq.claimed"},{method:"PATCH",body:JSON.stringify({status})});
+    if(sent+unconfirmed>=5)break;
+  }
+  return {configured:true,checked:1,sent,unconfirmed};
+}

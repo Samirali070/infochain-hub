@@ -1,8 +1,13 @@
 import { verifyMessage } from "ethers";
 import { NextRequest, NextResponse } from "next/server";
-import { makeToken } from "../auth";
+import { makeToken, session } from "../auth";
 import {parseLogin} from "./validation";
 import {boundedBody,sameOrigin} from "../strategies/store";
+
+export async function GET(req:NextRequest){
+  const address=req.nextUrl.searchParams.get("address")?.toLowerCase();
+  return NextResponse.json({authorized:!!address&&/^0x[0-9a-f]{40}$/.test(address)&&session(req.cookies.get("ic")?.value)===address},{headers:{"Cache-Control":"no-store"}});
+}
 
 export async function POST(req: NextRequest) {
   const fail = (error: string, status: number) => NextResponse.json({ error }, { status });

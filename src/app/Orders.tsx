@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { BrowserProvider, Contract, parseUnits, JsonRpcProvider, AbiCoder, keccak256 } from "ethers";
+import { Contract, parseUnits, JsonRpcProvider, AbiCoder, keccak256 } from "ethers";
+import {strictSigner} from "./walletAccess";
 import { sdk } from "./gmx";
 
 const ROUTER = "0x3Fb6d5429612588510341eA60AacC282dB264295";
@@ -113,10 +114,9 @@ export default function Orders({
     setBusy(key);
     setStatus("Confirm in MetaMask...");
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const eth = (window as any).ethereum;
-      await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x66eee" }] });
-      const router = new Contract(ROUTER, ["function cancelOrder(bytes32)"], await new BrowserProvider(eth).getSigner());
+      const order=rows.find(o=>o.key===key);
+      if(!order||order.cancelDisabled!==false||(await cancellationFlags([order.orderType])).get(order.orderType)!==false)throw Error("GMX cancellation unavailable.");
+      const router = new Contract(ROUTER, ["function cancelOrder(bytes32)"], await strictSigner(address));
       await (await router.cancelOrder(key, { maxFeePerGas: parseUnits("0.5", "gwei"), maxPriorityFeePerGas: parseUnits("0.03", "gwei") })).wait();
       setRows((r) => r.filter((o) => o.key !== key));
       setStatus("Order cancelled.");
