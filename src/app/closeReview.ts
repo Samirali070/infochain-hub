@@ -23,3 +23,26 @@ export function requestedReductionObserved(before: bigint, requested: bigint, cu
   return before > BigInt(0) && requested > BigInt(0) && requested <= before &&
     current >= BigInt(0) && current <= before - requested;
 }
+
+/** Sequential hard-stop close requests. Never continue prompting after an uncertain or failed close. */
+export async function reviewCloseBatch<P extends {indexName:string}, R extends {reductionObserved:boolean}>(
+  list:P[], close:(p:P)=>Promise<R>, readPositions:()=>Promise<unknown>, readOrders:()=>Promise<unknown>
+){
+  const outcomes:{market:string;result?:R;error?:string}[]=[];
+  for(const p of list){
+    try{
+      const result=await close(p);
+      outcomes.push({market:p.indexName,result});
+      if(!result.reductionObserved)break;
+    }catch(e){
+      outcomes.push({market:p.indexName,error:e instanceof Error?e.message:"Close unavailable."});
+      break;
+    }
+  }
+  const [positions,orders]=await Promise.allSettled([Promise.resolve().then(readPositions),Promise.resolve().then(readOrders)]);
+  return {
+    total:list.length,outcomes,
+    remaining:positions.status==="fulfilled"&&Array.isArray(positions.value)?positions.value.length:null,
+    pending:orders.status==="fulfilled"&&Array.isArray(orders.value)?orders.value.length:null
+  };
+}

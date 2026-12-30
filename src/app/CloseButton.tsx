@@ -1,8 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { closePosition, type Position } from "./gmx";
 
 export default function CloseButton({ position, address }: { position: unknown; address: string }) {
+  const lock = useRef(false);
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -10,7 +11,10 @@ export default function CloseButton({ position, address }: { position: unknown; 
   const [hash, setHash] = useState("");
 
   async function onClick() {
+    if (lock.current) return;
     if (!armed) return setArmed(true);
+    lock.current = true;
+    setHash("");
     setArmed(false);
     setBusy(true);
     setStatus("Confirm in MetaMask, then waiting for GMX...");
@@ -20,8 +24,10 @@ export default function CloseButton({ position, address }: { position: unknown; 
       setStatus(result.reductionObserved ? "Requested reduction observed; keeper order attribution unverified." : result.receiptConfirmed ? "Receipt confirmed; reduction not verified. Check GMX before retrying." : "Submitted; receipt not verified. Do not retry until checked.");
     } catch (e) {
       setStatus(e instanceof Error ? e.message.slice(0, 120) : "Close failed.");
+    } finally {
+      lock.current = false;
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   return (

@@ -5,6 +5,7 @@ import TradeHistory from './TradeHistory';
 import TradeTicket from './TradeTicket';
 import AiWorkspace from './AiWorkspace';
 import PaperTrading from './PaperTrading';
+import TradeNav from './TradeNav';
 import { closeAll } from './gmx';
 import { validateAiIntent, type SpotParams, type TradingIntent } from './aiIntent';
 import { saveChainLimits, setChainKill, readChain, chainAllows } from './chain';
@@ -2693,14 +2694,8 @@ export default function App() {
         </div>
 
         {/* Navigation Tabs */}
-        <nav className="flex items-center gap-1 overflow-x-auto max-w-full">
-          <select aria-label="Trading mode" value={activeTab === 'hub' || activeTab === 'paper' ? activeTab : ''}
-            onChange={(e) => setActiveTab(e.target.value)}
-            className={`bg-[#0d1015] px-3 py-1.5 text-[11px] tracking-[0.14em] border-b-2 cursor-pointer ${activeTab === 'hub' || activeTab === 'paper' ? 'border-white text-white' : 'border-transparent text-zinc-500'}`}>
-            <option value="" disabled>TRADING</option>
-            <option value="hub">TRADE</option>
-            <option value="paper">PAPER TRADING</option>
-          </select>
+        <nav aria-label="Workspace navigation" className="flex flex-wrap items-center gap-1 max-w-full">
+          <TradeNav active={activeTab} onChange={setActiveTab}/>
           {[
             { id: 'ai', label: 'AI STUDIO' },
             { id: 'create', label: t.nav.create },
@@ -2787,7 +2782,7 @@ export default function App() {
       )}
 
       {/* Workspace Container */}
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-5">
+      <main className="flex-1 w-full max-w-[1800px] mx-auto px-3 md:px-5 py-3 space-y-3">
         {activeTab === 'paper' && (<PaperTrading key={walletAddress + ':' + walletChainId} address={walletMode === 'injected' ? walletAddress : ''} chainId={walletChainId} onStudio={() => setActiveTab('ai')} />)}
         {activeTab === 'ai' && (
           <AiWorkspace key={activeAgent.id + ':' + walletAddress + ':' + walletChainId} agentName={activeAgent.name}
@@ -2796,12 +2791,9 @@ export default function App() {
               maxSlippage: maxSlippageCap, mandatoryStopLoss, stopped: killSwitchRevoked || chainPending, enabledDexs, allowedPairs }} />
         )}
         {activeTab === 'hub' && (
-          <div className="border border-cyan-900 bg-[#0c151c] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold tracking-wider text-cyan-200">AI STUDIO / STRATEGY LAB</div>
-              <p className="mt-1 text-[10px] text-zinc-400">Compile signal rules, inspect candle matches and review testnet orders.</p>
-            </div>
-            <button onClick={() => setActiveTab('ai')} className="border border-cyan-700 bg-cyan-950/40 hover:bg-cyan-900/50 px-3 py-2 text-[10px] font-bold tracking-wider text-cyan-200">OPEN AI STUDIO →</button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-zinc-300">Trading <span className="ml-2 text-[10px] font-normal text-cyan-300">SEPOLIA TESTNET</span></div>
+            <button onClick={() => setActiveTab('ai')} className="rounded-md border border-cyan-900 bg-cyan-950/30 hover:bg-cyan-900/50 px-3 py-1.5 text-[11px] font-semibold text-cyan-200">Strategy Lab →</button>
           </div>
         )}
         {/* ---------------- TAB: HUB (COMMAND DECK) ---------------- */}

@@ -163,17 +163,17 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   }
   return <div className="grid gap-3 lg:grid-cols-5 items-start">
     <div className={panel+" lg:col-span-2 rounded-md p-4 space-y-3"}>
-      <h2 className="text-sm font-bold text-white">Strategy instructions</h2><p className="text-[10px] text-zinc-400">Research workspace · {agentName} · edits do not change the saved agent.</p>
+      <h2 className="text-sm font-bold text-white">Strategy instructions</h2><p className="text-[10px] text-zinc-400">Draft from {agentName} · edits are not saved.</p>
       <div className="flex flex-wrap gap-1">{examples.map(x=><button key={x.name} disabled={!!busy} onClick={()=>edit(x.prompt)} className={button}>{x.name}</button>)}</div>
-      <label className="block text-[10px] text-zinc-400">SIGNAL RULES<textarea rows={6} maxLength={2000} disabled={!!busy} value={prompt} onChange={e=>edit(e.target.value)} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-[12px] leading-relaxed text-white outline-none focus:border-cyan-500"/></label>
-      <p className="text-[11px] text-zinc-400">BTC, ETH, LINK for order review · 15m / 1h / 4h / 1d · up to 5 AND or OR rules. RSI, EMA, SMA, change %, MACD, Bollinger %B, ATR %. Set trade parameters below.</p>
+      <label className="block text-[10px] text-zinc-400">SIGNAL RULES<textarea rows={4} maxLength={2000} disabled={!!busy} value={prompt} onChange={e=>edit(e.target.value)} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-[12px] leading-relaxed text-white outline-none focus:border-cyan-500"/></label>
+      <details className="text-[11px] text-zinc-400"><summary className="cursor-pointer text-cyan-200">Supported rules</summary><p className="mt-2">BTC, ETH, LINK for order review · 15m / 1h / 4h / 1d · up to 5 AND or OR rules. RSI, EMA, SMA, change %, MACD, Bollinger %B, ATR %. Set trade parameters below.</p></details>
       {loginRequired&&<button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={login}>LOG IN WITH WALLET</button>}
-      <button className={primary+" w-full"} disabled={!!busy||!enabled||!prompt.trim()} onClick={compile}>{busy==="compile"?"COMPILING…":"COMPILE STRATEGY WITH GEMINI"}</button>
+      <button className={primary+" w-full"} disabled={!!busy||!enabled||!prompt.trim()} onClick={compile}>{busy==="compile"?"COMPILING…":"COMPILE STRATEGY"}</button>
       {!enabled&&<><p className="text-[11px] text-amber-300">Connect the authorized Sepolia owner wallet and enable the preview provider.</p><button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={refresh}>CHECK PROVIDER STATUS</button></>}
       {error&&<p role="alert" className="text-[11px] text-red-300 break-words">{error}</p>}
       <div className="border-t border-zinc-800 pt-3 space-y-3">
         <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Order settings</h2><span className="text-[10px] text-cyan-300">GMX PERP</span></div>
-        <p className="text-[10px] text-zinc-400">Market and direction come from the compiled strategy. Enter the exact testnet order size and price limits.</p>
+        <p className="text-[10px] text-zinc-400">Market and side follow the compiled rules.</p>
         <div className="grid grid-cols-2 gap-2">
           {([["amount","COLLATERAL (USDC)","Enter amount"],["leverage","LEVERAGE (x)","Enter leverage"],["stopLoss","STOP LOSS (USD)","Enter price"],["slippage","MAX SLIPPAGE (%)",String(policy.maxSlippage)]] as [keyof typeof fields,string,string][]).map(([key,title,placeholder])=><label key={key} className="text-[10px] text-zinc-400">{title}<input type="number" step="0.01" min={key==="slippage"?0:key==="leverage"?1:0.01} max={key==="slippage"?Math.min(policy.maxSlippage,5):key==="leverage"?Math.min(policy.maxLeverage,10):1000000} className={numberInput} value={fields[key]} placeholder={placeholder} disabled={!!busy||(key==="stopLoss"&&omitStop)} onChange={e=>editField(key,e.target.value)}/></label>)}
         </div>
@@ -185,11 +185,11 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
     <div className="lg:col-span-3 space-y-3">
       <div className={panel+" p-4 space-y-3"}>
         <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Compiled rules</h2><span className="text-[10px] text-cyan-300">SIGNAL RULES</span></div>
-        {!proposal?<p className="text-[11px] text-zinc-500">Compile instructions to inspect the exact signal rules.</p>:<p className="text-[11px] text-zinc-300">{proposal.reason}</p>}
+        {!proposal?<p className="text-[11px] text-zinc-500">Compile instructions to inspect the exact signal rules.</p>:strategy?<details className="text-[11px] text-zinc-400"><summary className="cursor-pointer">AI interpretation</summary><p className="mt-2">{proposal.reason}</p></details>:<p className="text-[11px] text-zinc-300">{proposal.reason}</p>}
         {strategy&&<>
-          <div className="grid grid-cols-3 gap-2">{[["MARKET",strategy.market+"-USD"],["TIMEFRAME",strategy.timeframe],["SIGNAL SIDE",strategy.direction]].map(([k,v])=><div key={k} className="border border-zinc-800 bg-[#07090c] p-3"><div className="text-[10px] text-zinc-400">{k}</div><div className="text-lg font-bold text-white">{v}</div></div>)}</div>
-          {strategy.conditions.map((c,i)=><div key={i} className="border border-zinc-800 p-2 text-[11px] text-zinc-300">{i>0&&<span className="text-cyan-300 mr-2">{strategy.logic??"AND"}</span>}{describe(c)}</div>)}
-          <p className="text-[10px] text-zinc-400">History request: {historyLimit} candles. Change depth in the GMX market scanner.</p>
+          <div className="grid grid-cols-3 gap-2">{[["MARKET",strategy.market+"-USD"],["TIMEFRAME",strategy.timeframe],["SIGNAL SIDE",strategy.direction]].map(([k,v])=><div key={k} className="border-l border-zinc-800 pl-3"><div className="text-[10px] text-zinc-400">{k}</div><div className="text-base font-bold text-white">{v}</div></div>)}</div>
+          {strategy.conditions.map((c,i)=><div key={i} className="border-b border-zinc-800 py-2 text-[11px] text-zinc-300">{i>0&&<span className="text-cyan-300 mr-2">{strategy.logic??"AND"}</span>}{describe(c)}</div>)}
+          <p className="text-[10px] text-zinc-400">{historyLimit} requested candles · change depth in scanner</p>
           <button className={primary+" w-full"} disabled={!!busy||!enabled} onClick={evaluate}>{busy==="data"?"LOADING CANDLES…":result?"REFRESH SIGNAL SNAPSHOT":"EVALUATE ON GMX CANDLES"}</button>
         </>}
       </div>

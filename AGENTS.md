@@ -42,3 +42,5 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 ## Paper trading
 - Trade dropdown hosts the normal trade workspace and separate Paper Trading. Paper positions and balances are purely virtual. Only use the isolated preview database, never live execution, approvals, or wallet funds.
 - Forward simulator queues entry only on a newly observed completed candle, for a future bar; process previously queued entries and existing positions from contiguous data, without historical entries. Stop cancels queued entries and drains any existing virtual position. Commit state with wallet-scoped revision CAS, and retain prior state on data failure. Never activate new DB grants without owner approval.
+
+- Preserve the custom dark Trade disclosure (Trade / Paper Trading) and reduce visual clutter; use progressive disclosure for technical details but never hide required risk, authorization or pending-order status. Paper is a permanent optional simulation, not a prerequisite for live trading.

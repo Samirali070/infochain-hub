@@ -1,6 +1,6 @@
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 import { chainAllows } from "./chain";
-import { samePosition, positionSize, closeSize, requestedReductionObserved } from "./closeReview";
+import { reviewCloseBatch, samePosition, positionSize, closeSize, requestedReductionObserved } from "./closeReview";
 import { estimateEntryLiquidation, validateTriggers } from "./triggerValidation";
 import { BrowserProvider, Contract, ZeroAddress, ZeroHash, parseUnits, type JsonRpcSigner } from "ethers";
 
@@ -346,22 +346,7 @@ export async function closeAll(user: string) {
   await strictSigner(user);
   const list = await sdk.fetchPositionsInfo({ address: user });
   if (!Array.isArray(list)) throw new Error("Position snapshot unavailable.");
-  const outcomes: { market: string; result?: CloseResult; error?: string }[] = [];
-  for (const p of list) {
-    try {
-      const result = await closePosition(p, user);
-      outcomes.push({ market: p.indexName, result });
-      // Do not automatically continue prompting after an uncertain submission.
-      if (!result.reductionObserved) break;
-    } catch (e) {
-      outcomes.push({ market: p.indexName, error: e instanceof Error ? e.message : "Close unavailable." });
-      break;
-    }
-  }
-  const [positions, orders] = await Promise.allSettled([sdk.fetchPositionsInfo({ address:user }), sdk.fetchOrders({ address:user })]);
-  const remaining = positions.status === "fulfilled" && Array.isArray(positions.value) ? positions.value.length : null;
-  const pending = orders.status === "fulfilled" && Array.isArray(orders.value) ? orders.value.length : null;
-  return { total:list.length, outcomes, remaining, pending };
+  return reviewCloseBatch(list,p=>closePosition(p,user),()=>sdk.fetchPositionsInfo({address:user}),()=>sdk.fetchOrders({address:user}));
 }
 
 export async function setPositionTrigger(
