@@ -1,6 +1,8 @@
 import {validateAiIntent,type ProposalPolicy,type TradingIntent} from "./aiIntent.ts";
 import {allowedSlippage,parseOrderSettings} from "./orderSettings.ts";
-import {frameMs,type Strategy} from "./strategyEngine.ts";
+import {frameMs,assessStrategy,closedCandles,parseStrategyProposal,requireCurrentSignal,type Strategy} from "./strategyEngine.ts";
+
+import {SCAN_LIMITS,type ScanLimit} from "./marketScanner.ts";
 
 export type SavedLimits=Pick<ProposalPolicy,"maxTrade"|"dailyCap"|"maxLeverage"|"maxSlippage"|"mandatoryStopLoss"|"stopped"> & {gmxEnabled:boolean};
 export type Budget={revision:number;limits:SavedLimits;day:string;spent_cents:number;last_attempt:number;signals:{key:string;at:number}[]};
@@ -35,4 +37,25 @@ export function reserveBudget(b:Budget,raw:unknown,slippage:unknown,key:unknown,
   const signals=b.signals.filter(s=>now-s.at<172800000);
   if(signals.some(s=>s.key===key)||signals.length>=1440)throw Error("Signal already attempted or reservation limit reached.");
   return {day,spent_cents:spent+amount,last_attempt:now,signals:[...signals,{key:key as string,at:now}],revision:b.revision+1};
+}
+
+/** Re-evaluate the exact reviewed rules and bar using independent server-fetched data.
+ * This verifies a caller-selected strategy, not an on-chain authorization or saved strategy signature. */
+export async function verifyReservationSignal(
+  raw:unknown,key:unknown,
+  fetchCandles:(p:{symbol:Strategy["market"];timeframe:Strategy["timeframe"];limit:ScanLimit})=>Promise<unknown>,
+  clock=Date.now
+){
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid signal review.");
+  const r=raw as Record<string,unknown>;
+  if(Object.keys(r).length!==3||!SCAN_LIMITS.includes(r.historyLimit as ScanLimit)||typeof r.close!=="number"||!Number.isFinite(r.close)||r.close<=0)throw Error("Invalid signal review.");
+  const strategy=parseStrategyProposal({strategy:r.strategy,reason:"Server signal review"}).strategy;
+  if(!strategy||typeof key!=="string")throw Error("Invalid signal review.");
+  const duration=frameMs[strategy.timeframe];
+  const timestamp=Math.floor(clock()/duration)*duration-duration;
+  if(key!==`${strategy.market}:${strategy.direction}:${strategy.timeframe}:${timestamp}`)throw Error("Signal identity changed or expired.");
+  const candles=await fetchCandles({symbol:strategy.market,timeframe:strategy.timeframe,limit:r.historyLimit as ScanLimit});
+  const now=clock();
+  const assessment=assessStrategy(strategy,closedCandles(candles,strategy.timeframe,now));
+  requireCurrentSignal(strategy,assessment.latest,now,{timestamp,close:r.close});
 }

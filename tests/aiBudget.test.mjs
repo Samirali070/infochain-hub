@@ -34,3 +34,20 @@ test("wallet login rejects NaN, missing, string and stale timestamps",()=>{
   assert.equal(parseLogin({address,signature,time:now},now).user,address);
   for(const time of [undefined,NaN,""+now,now-300001,Infinity])assert.throws(()=>parseLogin({address,signature,time},now));
 });
+
+test("server reservation checks current matched rules independently, rejects changed close, mismatched and expired signals",async()=>{
+  const {verifyReservationSignal}=await import("../src/app/aiBudget.ts");
+  const strategy={market:"BTC",timeframe:"1h",direction:"LONG",conditions:[{indicator:"CHANGE_PCT",period:1,operator:"ABOVE",threshold:0}]};
+  const rows=Array.from({length:250},(_,i)=>({timestamp:(start+(i-248)*3600000)/1000,close:100+i}));
+  // Provider returns current open bar as last row, matching the browser's completed-bar convention.
+  const proof={strategy,historyLimit:250,close:348};
+  const fetchCandles=async p=>{assert.deepEqual(p,{symbol:"BTC",timeframe:"1h",limit:250});return rows;};
+  await verifyReservationSignal(proof,key,fetchCandles,()=>now);
+  await assert.rejects(verifyReservationSignal({...proof,close:350},key,fetchCandles,()=>now),/changed/);
+  await assert.rejects(verifyReservationSignal({...proof,strategy:{...strategy,direction:"SHORT"}},key,fetchCandles,()=>now),/identity/);
+  await assert.rejects(verifyReservationSignal({...proof,strategy:{...strategy,conditions:[{...strategy.conditions[0],operator:"BELOW"}]}},key,fetchCandles,()=>now),/No matching/);
+  await assert.rejects(verifyReservationSignal({...proof,historyLimit:1001},key,fetchCandles,()=>now),/Invalid/);
+  await assert.rejects(verifyReservationSignal(proof,key,async()=>rows.slice(0,-1),()=>now),/No matching/);
+  let t=now;
+  await assert.rejects(verifyReservationSignal(proof,key,async()=>{t+=3600000;return rows;},()=>t),/No matching/);
+});

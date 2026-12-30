@@ -155,7 +155,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
       }else{
         await verify();
         setAttempted(prev=>[...prev,signalKey]);
-        const sent=await submitAiPerp(address,r.intent,p,r.quote,verify,signalKey);
+        const sent=await submitAiPerp(address,r.intent,p,r.quote,verify,signalKey,{strategy:s,historyLimit,close:r.signal.close});
         setSubmitted(sent);clearReview();
       }
     }catch(e){clearReview();setOrderError(e instanceof Error?e.message:"Wallet action failed. Check transaction history before retrying.");}

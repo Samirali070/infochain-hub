@@ -85,3 +85,41 @@ test("worker persists signal, entry, exit and aggregate totals across independen
   assert.ok(Math.abs(totals.openNet)<1e-8);
   assert.equal(paperStats([]).winRate,null);
 });
+
+test("committed forward paper exit flows to RADAR exactly once with actual modeled ledger PnL",async()=>{
+  const {scanTelegram}=await import("../src/app/telegramWorker.ts");
+  const wallet="0x"+"1".repeat(40);
+  let saved=structuredClone(row),link={wallet,revision:0,challenge_hash:null,issued_at:base,chat_id:"123",linked_at:base+step,daily:false,trades:true,kill_alerts:false,last_killed:null,kill_changed_at:0,last_worker_at:0};
+  const outbox=new Map(),messages=[];
+  const db=async(table,q,init={})=>{
+    if(q.wallet)assert.equal(q.wallet,"eq."+wallet);
+    const body=init.body?JSON.parse(init.body):null;
+    if(table==="infochain_paper_runs"){
+      if(init.method==="PATCH"){assert.equal(q.revision,"eq."+saved.revision);saved={...saved,...body};}
+      return [structuredClone(saved)];
+    }
+    if(table==="infochain_telegram_links"){
+      if(q.revision!==undefined&&q.revision!=="eq."+link.revision)return [];
+      if(init.method==="PATCH")link={...link,...body};
+      return [structuredClone(link)];
+    }
+    if(init.method==="POST"){assert.ok(!outbox.has(body.event_key));outbox.set(body.event_key,body);return [body];}
+    if(init.method==="PATCH"){const k=q.event_key.slice(3);outbox.set(k,{...outbox.get(k),...body});return [];}
+    return [...outbox.values()];
+  };
+  const bot=async(method,body)=>{assert.equal(method,"sendMessage");assert.equal(body.chat_id,"123");messages.push(body.text);return {};};
+  for(const n of [5,6,7,8]){
+    const clock=()=>base+n*step+61000;
+    assert.equal((await scanPaperRuns(wallet,db,async()=>raw(n),clock)).checked,1);
+    await scanTelegram(wallet,db,bot,"https://example.invalid",clock);
+    if(n<8)assert.equal(messages.filter(m=>m.includes("virtual exit")).length,0);
+  }
+  assert.equal(saved.state.count,1);
+  const exits=messages.filter(m=>m.includes("virtual exit"));
+  assert.equal(exits.length,1);
+  assert.ok(exits[0].includes("virtual only"));
+  assert.ok(exits[0].includes("$"+saved.state.trades[0].netPnl.toFixed(2)));
+  assert.ok(exits[0].includes("Reason: TIME"));
+  await scanTelegram(wallet,db,bot,"https://example.invalid",()=>base+8*step+361000);
+  assert.equal(messages.filter(m=>m.includes("virtual exit")).length,1);
+});

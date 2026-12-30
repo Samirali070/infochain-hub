@@ -449,7 +449,7 @@ export async function approveAiCollateral(user:string,intent:PerpIntent,policy:P
   const receipt = await tx.wait();
   if (receipt?.status !== 1) throw new Error(`Collateral approval not confirmed. Check ${tx.hash} before retrying.`);
 }
-export async function submitAiPerp(user:string,intent:PerpIntent,policy:ProposalPolicy,review:AiPerpReview,verifySignal:()=>Promise<void>,signalKey:string) {
+export async function submitAiPerp(user:string,intent:PerpIntent,policy:ProposalPolicy,review:AiPerpReview,verifySignal:()=>Promise<void>,signalKey:string,signal:{strategy:import("./strategyEngine").Strategy;historyLimit:import("./marketScanner").ScanLimit;close:number}) {
   if (!navigator.locks) throw new Error("Browser lock unavailable. Use a supported browser for the pilot.");
   return navigator.locks.request(`infochain.ai.submit.${user.toLowerCase()}`,{ifAvailable:true},async lock => {
     if (!lock) throw new Error("Another AI submission is in progress.");
@@ -481,7 +481,7 @@ export async function submitAiPerp(user:string,intent:PerpIntent,policy:Proposal
     return sendWithSigner(user,signer,orders,async () => {
       await recheck();
       if (!reserved) {
-        const response=await fetch("/api/ai/budget",{method:"POST",headers:{"Content-Type":"application/json","x-infochain-wallet":user},body:JSON.stringify({intent,slippage:policy.maxSlippage,signalKey}),signal:AbortSignal.timeout(12000)});
+        const response=await fetch("/api/ai/budget",{method:"POST",headers:{"Content-Type":"application/json","x-infochain-wallet":user},body:JSON.stringify({intent,slippage:policy.maxSlippage,signalKey,signal}),signal:AbortSignal.timeout(25000)});
         const result=await response.json();
         if(!response.ok||result.ok!==true)throw new Error(result.error||"Durable AI reservation unavailable. No order sent.");
         reserved=true;
