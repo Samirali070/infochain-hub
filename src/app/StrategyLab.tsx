@@ -9,7 +9,7 @@ import { sdk, reviewAiPerp, approveAiCollateral, submitAiPerp, type AiPerpReview
 import { GEMINI_MODEL, localProposalChecks, type ProposalPolicy } from "./aiIntent";
 import { strategyEntry, allowedSlippage } from "./orderSettings";
 import { isFreshQuote } from "./aiReview";
-import { assessStrategy, closedCandles, fetchStrategyCandles, higherCandles, frameMs, requireCurrentSignal, parseStrategyProposal, type StrategyProposal, type Strategy } from "./strategyEngine";
+import { assessStrategy, closedCandles, fetchStrategyCandles, higherCandles, frameMs, requireCurrentSignal, parseStrategyProposal, parseManualStrategy, type StrategyProposal, type Strategy } from "./strategyEngine";
 
 const examples=[
   {name:"RSI recovery",prompt:"BTC long signal on 4h candles when RSI(14) crosses above 30 AND close is above EMA(50)."},
@@ -55,6 +55,8 @@ async function scanStrategy(strategy:Strategy,limit:ScanLimit){
 }
 export default function StrategyLab({initialPrompt,agentName,address,policy,enabled,executionEnabled,budgetSaved,loginRequired,login,refresh,loginBusy}:{initialPrompt?:string;agentName:string;address:string;policy:ProposalPolicy;enabled:boolean;executionEnabled:boolean;budgetSaved:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
   const [prompt,setPrompt]=useState(initialPrompt?.trim() ? initialPrompt : examples[0].prompt);
+  const [manual,setManual]=useState(false);
+  const [manualText,setManualText]=useState("");
   const [proposal,setProposal]=useState<StrategyProposal|null>(null);
   const [result,setResult]=useState<Assessment|null>(null);
   const [historyLimit,setHistoryLimit]=useState<ScanLimit>(250);
@@ -78,18 +80,35 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   function changeHistoryLimit(value:ScanLimit){if(lock.current||!SCAN_LIMITS.includes(value))return;clearReview();setHistoryLimit(value);setResult(null);setSnapshotAt(null);}
   function editField(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));clearReview();}
 
-  function loadSaved(row:SavedStrategy){
+  async function loadSaved(row:SavedStrategy,scan=false){
     if(lock.current||!enabled)return;
     try{
       const parsed=parseStrategyProposal(row.proposal);
       if(!parsed.strategy||!SCAN_LIMITS.includes(row.history_limit))throw new Error("Invalid saved strategy.");
-      clearReview();setError("");setPrompt(row.prompt);setProposal(parsed);setResult(null);setSnapshotAt(null);
+      clearReview();setError("");setManual(false);setPrompt(row.prompt);setProposal(parsed);setResult(null);setSnapshotAt(null);
       setHistoryLimit(row.history_limit);
       const {noStop,...draftFields}=row.settings;
       setFields(draftFields);setNoStop(noStop);
+      if(scan){
+        lock.current=true;setBusy("data");
+        try{setResult(await scanStrategy(parsed.strategy,row.history_limit));setSnapshotAt(Date.now());}
+        catch(e){setError(e instanceof Error?e.message:"Current signal unavailable.");}
+        finally{lock.current=false;setBusy(null);}
+      }
     }catch{setError("Saved strategy could not be loaded.");}
   }
   function edit(value:string){clearReview();setPrompt(value);setProposal(null);setResult(null);setSnapshotAt(null);setError("");}
+  function toggleManual(){
+    if(lock.current)return;
+    if(!manual)setManualText(JSON.stringify(proposal?.strategy??{market:"BTC",timeframe:"1h",direction:"LONG",logic:"AND",conditions:[{indicator:"RSI",period:14,operator:"CROSS_ABOVE",threshold:30}]},null,2));
+    setManual(!manual);
+  }
+  function applyManual(){
+    if(lock.current||!enabled)return;
+    clearReview();setProposal(null);setResult(null);setSnapshotAt(null);setError("");
+    try{const parsed=parseManualStrategy(manualText);setProposal(parsed);setPrompt(JSON.stringify(parsed.strategy));}
+    catch(e){setError(e instanceof Error?e.message:"Invalid strategy JSON.");}
+  }
   async function compile(){
     if(!enabled||lock.current||!prompt.trim())return;
     lock.current=true;clearReview();setBusy("compile");setError("");setProposal(null);setResult(null);setSnapshotAt(null);
@@ -173,12 +192,14 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   }
   return <div className="grid gap-3 lg:grid-cols-5 items-start">
     <div className={panel+" lg:col-span-2 rounded-md p-4 space-y-3"}>
-      <h2 className="text-sm font-bold text-white">Strategy instructions</h2><p className="text-[10px] text-zinc-400">Draft from {agentName} · edits are not saved.</p>
-      <div className="flex flex-wrap gap-1">{examples.map(x=><button key={x.name} disabled={!!busy} onClick={()=>edit(x.prompt)} className={button}>{x.name}</button>)}</div>
+      <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Strategy instructions</h2><button className={button} aria-pressed={manual} disabled={!!busy} onClick={toggleManual}>{manual?"AI PROMPT":"ADVANCED"}</button></div><p className="text-[10px] text-zinc-400">Draft from {agentName} · edits are not saved.</p>
+      {!manual&&<><div className="flex flex-wrap gap-1">{examples.map(x=><button key={x.name} disabled={!!busy} onClick={()=>edit(x.prompt)} className={button}>{x.name}</button>)}</div>
       <label className="block text-[10px] text-zinc-400">SIGNAL RULES<textarea rows={4} maxLength={2000} disabled={!!busy} value={prompt} onChange={e=>edit(e.target.value)} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-[12px] leading-relaxed text-white outline-none focus:border-cyan-500"/></label>
+      </>}
+      {manual&&<label className="block text-[10px] text-zinc-400">STRATEGY JSON<textarea rows={12} maxLength={4000} spellCheck={false} disabled={!!busy} value={manualText} onChange={e=>{setManualText(e.target.value);clearReview();setProposal(null);setResult(null);setSnapshotAt(null);setError("");}} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-xs text-white outline-none focus:border-cyan-500"/><span className="block mt-1">Validated rules only · no executable code or Gemini call.</span></label>}
       <details className="text-[11px] text-zinc-400"><summary className="cursor-pointer text-cyan-200">Supported rules</summary><p className="mt-2">BTC, ETH, LINK for order review · 15m / 1h / 4h / 1d · up to 5 AND or OR rules across up to 3 timeframes (completed candles only). RSI, EMA, SMA, change %, MACD, Bollinger %B, ATR %, price levels, prior high/low breakouts and every-candle signals. Set trade parameters below.</p></details>
       {loginRequired&&<button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={login}>LOG IN WITH WALLET</button>}
-      <button className={primary+" w-full"} disabled={!!busy||!enabled||!prompt.trim()} onClick={compile}>{busy==="compile"?"COMPILING…":"COMPILE STRATEGY"}</button>
+      <button className={primary+" w-full"} disabled={!!busy||!enabled||!(manual?manualText:prompt).trim()} onClick={manual?applyManual:compile}>{manual?"VALIDATE & APPLY RULES":busy==="compile"?"COMPILING…":"COMPILE STRATEGY"}</button>
       {!enabled&&<><p className="text-[11px] text-amber-300">Connect the authorized Sepolia owner wallet and enable the preview provider.</p><button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={refresh}>CHECK PROVIDER STATUS</button></>}
       {error&&<p role="alert" className="text-[11px] text-red-300 break-words">{error}</p>}
       <div className="border-t border-zinc-800 pt-3 space-y-3">
@@ -190,12 +211,12 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         {!policy.mandatoryStopLoss&&<label className="flex items-center gap-2 text-[10px] text-zinc-400"><input type="checkbox" checked={noStop} disabled={!!busy} onChange={e=>{setNoStop(e.target.checked);clearReview();}}/> Explicitly omit stop loss</label>}
         <p className="text-[10px] text-zinc-400">Caps: {policy.maxTrade} USDC · {policy.maxLeverage}x · {policy.maxSlippage}% slippage. Blank slippage uses the configured cap.</p>
       </div>
-      <SavedStrategies key={address} enabled={enabled} busy={!!busy} draft={strategy&&proposal?{prompt,proposal,history_limit:historyLimit,settings:{...fields,noStop}}:null} onLoad={loadSaved}/>
+      <SavedStrategies key={address} enabled={enabled} busy={!!busy} draft={strategy&&proposal?{prompt,proposal,history_limit:historyLimit,settings:{...fields,noStop}}:null} onLoad={row=>void loadSaved(row)} onReview={row=>void loadSaved(row,true)}/>
     </div>
     <div className="lg:col-span-3 space-y-3">
       <div className={panel+" p-4 space-y-3"}>
         <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Compiled rules</h2><span className="text-[10px] text-cyan-300">SIGNAL RULES</span></div>
-        {!proposal?<p className="text-[11px] text-zinc-500">Compile instructions to inspect the exact signal rules.</p>:strategy?<details className="text-[11px] text-zinc-400"><summary className="cursor-pointer">AI interpretation</summary><p className="mt-2">{proposal.reason}</p></details>:<p className="text-[11px] text-zinc-300">{proposal.reason}</p>}
+        {!proposal?<p className="text-[11px] text-zinc-500">Compile instructions to inspect the exact signal rules.</p>:strategy?<details className="text-[11px] text-zinc-400"><summary className="cursor-pointer">Rule interpretation</summary><p className="mt-2">{proposal.reason}</p></details>:<p className="text-[11px] text-zinc-300">{proposal.reason}</p>}
         {strategy&&<>
           <div className="grid grid-cols-3 gap-2">{[["MARKET",strategy.market+"-USD"],["TIMEFRAME",strategy.timeframe],["SIGNAL SIDE",strategy.direction]].map(([k,v])=><div key={k} className="border-l border-zinc-800 pl-3"><div className="text-[10px] text-zinc-400">{k}</div><div className="text-base font-bold text-white">{v}</div></div>)}</div>
           {strategy.conditions.some(c=>c.indicator==="EVERY_BAR")&&<p className="text-[11px] text-amber-300">Recurring signal only. Paper queues a future open when flat; manual live review requires approval. Exact opening fills are not guaranteed.</p>}

@@ -144,3 +144,25 @@ test("paper persists tightened stop only after close, exits on later bar and res
   const c=run(b,8,{7:{open:108,close:108,high:109,low:107}});
   assert.equal(c.state.trades[0].reason,"STOP");assert.equal(c.state.trades[0].exitPrice,108);
 });
+
+test("paper ladder adds only previously queued future bar, stop cancels add, no offline backfill",()=>{
+  const ladder={...row,settings:{...settings,entryMode:"DCA",entryCount:3,entryIntervalBars:1,maxBars:12,targetPct:80}};
+  const a={...ladder,...run(ladder,5)},b={...a,...run(a,7)};
+  assert.equal(b.state.position.entries,1);assert.equal(b.state.queuedEntry,base+8*step);
+  const c={...b,...run(b,11)};
+  assert.equal(c.state.position.entries,2);assert.equal(c.state.queuedEntry,base+12*step);
+  const draining={...b,...stopPaper(b)},d=run(draining,11);
+  assert.equal(d.state.position.entries,1);assert.equal(d.state.queuedEntry,null);
+});
+test("paper partial realizes immediately, ledger final campaign does not double count and queued adds cancel",()=>{
+  const ladder={...row,settings:{...settings,entryMode:"DCA",entryCount:2,entryIntervalBars:1,maxBars:12,targetPct:10,partialTargetPct:3,partialClosePct:50}};
+  const a={...ladder,...run(ladder,5)},b={...a,...run(a,7)};
+  assert.equal(b.state.queuedEntry,base+8*step);
+  const c={...b,...run(b,8,{7:{open:107,close:111,low:107,high:111}})};
+  assert.ok(c.state.position.partial);assert.equal(c.state.queuedEntry,null);assert.equal(c.state.count,0);
+  assert.equal(c.state.realized,c.state.position.partial.netPnl);
+  const d=run(c,9,{7:{open:107,close:111,low:107,high:111},8:{open:112,close:118,low:112,high:118}});
+  assert.equal(d.state.count,1);assert.equal(d.state.position,null);
+  assert.equal(d.state.trades[0].netPnl,d.state.realized);
+  assert.ok(Math.abs(d.state.cash-ladder.settings.balance-d.state.realized)<1e-8);
+});

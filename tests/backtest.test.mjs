@@ -81,3 +81,32 @@ test("trailing stops tighten only on completed closes; long/short mirror and gap
   const short=run([...prefix,bar(100,90,88,104),bar(90,92,89,93),bar(97)],{...cfg,trailPct:5,targetPct:50},{...strategy,direction:"SHORT"});
   assert.equal(short.trades[0].reason,"STOP");near(short.trades[0].exitPrice,97);
 });
+
+test("partial TP splits exposure and fees, final campaign includes partial only once",()=>{
+  const r=run([...prefix,bar(100,105,99,106),bar(105,111)],{...cfg,partialTargetPct:5,partialClosePct:50,feeBps:10});
+  const t=r.trades[0];assert.equal(t.reason,"TARGET");assert.ok(t.partial);
+  near(t.partial.notional,50);near(t.partial.netPnl,2.5-.05-.0525);
+  near(t.netPnl,7.5-.1-.0525-.055);near(r.netPnl,t.netPnl);near(t.fees,.2075);
+  const same=run([...prefix,bar(100,111,99,112)],{...cfg,partialTargetPct:5,partialClosePct:50,feeBps:10});
+  near(same.netPnl,r.netPnl);
+  const adverse=run([...prefix,bar(100,110,89,112)],{...cfg,partialTargetPct:5,partialClosePct:50});
+  assert.equal(adverse.trades[0].reason,"STOP");assert.equal(adverse.trades[0].partial,undefined);
+});
+test("DCA divides total budget, averages fill prices and never loosens stop; grid waits for completed adverse level",()=>{
+  const d=run([...prefix,bar(100),bar(95),bar(95)],{...cfg,entryMode:"DCA",entryCount:2,entryIntervalBars:1,targetPct:50});
+  const t=d.trades[0];assert.equal(t.entries,2);near(t.notional,100);near(t.entryPrice,100/(50/100+50/95));near(t.netPnl,-2.5);
+  const g=run([...prefix,bar(100,98,97,100),bar(97),bar(89)],{...cfg,entryMode:"GRID",entryCount:2,gridStepPct:2,targetPct:50});
+  assert.equal(g.trades[0].entries,2);assert.equal(g.trades[0].reason,"STOP");near(g.trades[0].exitPrice,89);near(g.trades[0].notional,100);
+  const noAdd=run([...prefix,bar(100,98,97,100),bar(89)],{...cfg,entryMode:"GRID",entryCount:2,gridStepPct:2,targetPct:50});
+  assert.equal(noAdd.trades[0].entries,1);near(noAdd.trades[0].notional,50);
+  assert.throws(()=>run(prefix,{...cfg,entryMode:"GRID",entryCount:5,gridStepPct:3}));
+  assert.throws(()=>run(prefix,{...cfg,partialTargetPct:10}));
+  assert.throws(()=>run(prefix,{...cfg,entryCount:6}));
+});
+test("short partial and ladder liquidation conserve campaign PnL and collateral cap",()=>{
+  const short={...strategy,direction:"SHORT"};
+  const r=run([...prefix,bar(100,94,93,101),bar(94,89,88,95)],{...cfg,partialTargetPct:5,partialClosePct:25},short);
+  near(r.netPnl,8.75);near(r.trades[0].partial.netPnl,1.25);
+  const d=run([...prefix,bar(100),bar(99),bar(40)],{...cfg,entryMode:"DCA",entryCount:2,entryIntervalBars:1,leverage:10,stopPct:50,targetPct:50,feeBps:10});
+  assert.equal(d.trades[0].reason,"MARGIN");near(d.netPnl,-101);
+});

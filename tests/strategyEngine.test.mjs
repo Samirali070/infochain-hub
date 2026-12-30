@@ -163,3 +163,10 @@ test("fetch each unique frame once and independently validate closed data",async
   assert.equal(requests.length,2);
   assert.equal(higherCandles(s,raw,now)["1h"].at(-1).timestamp,Date.UTC(2026,0,1,11));
 });
+
+test("advanced manual JSON uses exact declarative schema and refuses code or unknown fields",async()=>{
+  const {parseManualStrategy}=await import("../src/app/strategyEngine.ts");
+  const s={market:"BTC",timeframe:"1h",direction:"LONG",logic:"AND",conditions:[{indicator:"EVERY_BAR",period:1,operator:"ABOVE",threshold:0}]};
+  assert.deepEqual(parseManualStrategy(JSON.stringify(s)).strategy,s);
+  for(const raw of ['null','(()=>42)()',JSON.stringify({...s,execute:true}),JSON.stringify({...s,market:"SOL"})," ".repeat(4001)])assert.throws(()=>parseManualStrategy(raw));
+});

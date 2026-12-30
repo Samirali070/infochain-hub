@@ -22,16 +22,28 @@ export function paperNotifications(runs:PaperRun[],link:TelegramLink,now:number,
   const prefix="InfoChain · Sepolia PAPER (virtual only)\n",suffix="\nReview in InfoChain: "+site;
   const events:{key:string;text:string}[]=[];
   if(link.daily&&new Date(now).getUTCHours()>=8){
-    const valid=runs.every(r=>Number.isFinite(r.state.equity)&&Number.isFinite(r.state.realized));
+    const valid=runs.every(r=>Number.isFinite(r.state.equity)&&Number.isFinite(r.state.realized)&&Number.isFinite(r.settings?.balance)&&Number.isSafeInteger(r.state.count)&&Number.isSafeInteger(r.state.wins)&&typeof r.name==="string");
+    const sum=(f:(r:PaperRun)=>number)=>runs.reduce((a,r)=>a+f(r),0);
+    const net=valid?sum(r=>r.state.equity-r.settings.balance):0,realized=sum(r=>r.state.realized),closed=sum(r=>r.state.count);
     const text=runs.length&&valid?
-      `Daily portfolio · ${iso(now).slice(0,10)} UTC\nVirtual equity: ${money(runs.reduce((a,r)=>a+r.state.equity,0))}\nRealized modeled PnL: ${money(runs.reduce((a,r)=>a+r.state.realized,0))}\nOpen runs: ${runs.filter(r=>r.state.position).length} · Retained runs: ${runs.length}\nMarks may be delayed; ${runs.filter(r=>r.data_status!=="OK").length} runs awaiting data or unavailable.`:
+      `Daily portfolio · ${iso(now).slice(0,10)} UTC\nEquity: ${money(sum(r=>r.state.equity))} · Net: ${money(net)}\nRealized: ${money(realized)} · Open net*: ${money(net-realized)}\nClosed campaigns: ${closed} · Win rate: ${closed?(sum(r=>r.state.wins)/closed*100).toFixed(1)+"%":"—"}\n`+
+      runs.map(r=>`${r.name.replace(/[\r\n\t]/g," ").slice(0,80)} · ${r.strategy.market} ${r.strategy.direction} · ${r.status}\n${money(r.state.equity-r.settings.balance)} net · ${r.state.position?"open":r.state.queuedEntry!==null?"queued":"flat"}${r.data_status!=="OK"?" · data pending/unavailable":""}`).join("\n")+
+      "\n*Modeled after estimated costs; marks may be delayed.":
       "Daily portfolio · "+(runs.length?"Data unavailable.":"No retained paper runs.");
     events.push({key:"daily:"+iso(now).slice(0,10),text:prefix+text+suffix});
   }
-  if(link.trades)for(const r of runs)for(const t of r.state.trades){
-    // No historical backfill; only exits whose candle started after linking.
-    if(t.exitBar<link.linked_at||t.exitBar>now||!Number.isFinite(t.netPnl))continue;
-    events.push({key:`exit:${r.id}:${t.entryAt}:${t.exitBar}`,text:prefix+`${r.strategy.market} ${r.strategy.direction} · virtual exit\nRealized modeled PnL: ${money(t.netPnl)}\nReason: ${t.reason}\nExit candle: ${iso(t.exitBar)}`+suffix});
+  if(link.trades)for(const r of runs){
+    const partial=(entryAt:number,p:NonNullable<PaperRun["state"]["trades"][number]["partial"]>)=>{
+      if(p.bar<link.linked_at||p.bar>now||!Number.isFinite(p.netPnl))return;
+      events.push({key:`partial:${r.id}:${entryAt}:${p.bar}`,text:prefix+`${r.strategy.market} ${r.strategy.direction} · virtual partial TP\nRealized modeled PnL: ${money(p.netPnl)}\nClosed notional: ${money(p.notional)} · Fill: ${money(p.price)}\nCandle: ${iso(p.bar)}`+suffix});
+    };
+    if(r.state.position?.partial)partial(r.state.position.entryAt,r.state.position.partial);
+    for(const t of r.state.trades){
+      if(t.partial)partial(t.entryAt,t.partial);
+      // No historical backfill; only exits whose candle started after linking.
+      if(t.exitBar<link.linked_at||t.exitBar>now||!Number.isFinite(t.netPnl))continue;
+      events.push({key:`exit:${r.id}:${t.entryAt}:${t.exitBar}`,text:prefix+`${r.strategy.market} ${r.strategy.direction} · virtual exit\n${t.partial?"Total campaign modeled PnL (includes partial)":"Realized modeled PnL"}: ${money(t.netPnl)}\nReason: ${t.reason}${t.entries?" · Entries: "+t.entries:""}\nExit candle: ${iso(t.exitBar)}`+suffix});
+    }
   }
   return events;
 }
@@ -101,7 +113,7 @@ export async function scanTelegram(wallet:string,db:TelegramDb,bot:Bot,site:stri
     for(const row of rows)known.add(row.event_key);
   }
   // Bounded work. Claim once before contacting Telegram; uncertain sends are not retried.
-  for(const event of events.slice(0,165)){
+  for(const event of events.slice(0,330)){
     const key=link.linked_at+":"+event.key;
     if(known.has(key))continue;
     const [active]=await db<TelegramLink[]>("infochain_telegram_links",{...q,revision:"eq."+link.revision});

@@ -12,7 +12,7 @@ export type Condition = {
 };
 export type Strategy = { market:"BTC"|"ETH"|"LINK"; timeframe:Timeframe; direction:"LONG"|"SHORT"; logic?:"AND"|"OR"; conditions:Condition[] };
 export type StrategyProposal = { strategy:Strategy|null; reason:string };
-export const strategyInstructions = `Translate explicit signal research into a flat strategy. No order execution, sizing, stop loss, profit targets, exact-time fills or arbitrary clock schedules are supported. An unconditional recurring candle-open request is supported as an EVERY_BAR signal: the latest completed candle triggers a signal, not a guaranteed fill at its open. Paper trading may queue the next future open, skips entries while a position is open, and manual live review never auto-submits. Explain this distinction explicitly; reject requests requiring exact-time live fills, adding to open positions, or repeated guaranteed execution. If any behavior is unsupported or ambiguous, return strategy:null with a clarification; never silently drop it.
+export const strategyInstructions = `Translate explicit signal research into a flat strategy. No order execution, sizing, stop loss, profit targets, exact-time fills or arbitrary clock schedules are supported. An unconditional recurring candle-open request is supported as an EVERY_BAR signal: the latest completed candle triggers a signal, not a guaranteed fill at its open. Paper trading may queue the next future open when flat; optional virtual ladders and position management are configured separately, and manual live review never auto-submits. Explain this distinction explicitly; reject requests requiring exact-time live fills, adding to open positions, or repeated guaranteed execution. If any behavior is unsupported or ambiguous, return strategy:null with a clarification; never silently drop it.
 Required market BTC/ETH/LINK, timeframe 15m/1h/4h/1d, direction LONG/SHORT, one to five conditions and logic AND (all) or OR (any). Use AND for a single condition. The strategy timeframe is the fastest evaluation interval. Specify timeframe on every condition, equal to or slower than the strategy timeframe; use at most two additional timeframes. Conditions use the most recent completed candle of their own timeframe, no future or incomplete bars. A higher-timeframe crossing fires only on the base candle closing at the same time. Reject mixed AND/OR or nested groups, other indicators, unspecified periods or future data.
 RSI: Wilder RSI of closes, period 2–50, threshold 0–100.
 PRICE_VS_EMA / PRICE_VS_SMA: close minus moving average, period 2–50, threshold 0 only.
@@ -62,6 +62,13 @@ export function parseStrategyProposal(raw:unknown):StrategyProposal{
   if(new Set(conditions.flatMap(c=>c.timeframe?[c.timeframe]:[])).size>2)throw Error("Use at most two additional timeframes.");
   if(conditions.some(c=>c.indicator==="EVERY_BAR")&&(conditions.length!==1||logic!=="AND"||conditions[0].timeframe))throw Error("Every-bar signals must be unconditional and standalone.");
   return {strategy:{market:choice(s.market,["BTC","ETH","LINK"] as const),timeframe,direction:choice(s.direction,["LONG","SHORT"] as const),...(explicitLogic?{logic}:{}),conditions},reason:r.reason};
+}
+/** Manual editing is data-only; no user JavaScript, imports, callbacks or order instructions. */
+export function parseManualStrategy(text:string):StrategyProposal{
+  if(typeof text!=="string"||!text.trim()||text.length>4000)throw Error("Enter a strategy JSON object (max 4,000 characters).");
+  const parsed=parseStrategyProposal({strategy:JSON.parse(text),reason:"Manually authored signal rules."});
+  if(!parsed.strategy)throw Error("Enter valid strategy rules.");
+  return parsed;
 }
 export function extractStrategyProposal(raw:unknown):StrategyProposal{
   const candidate=(raw as {candidates?:{finishReason?:string;content?:{parts?:{text?:string;thought?:boolean}[]}}[]})?.candidates?.[0];

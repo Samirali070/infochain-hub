@@ -15,7 +15,7 @@ test("pairing accepts only fresh one-time code in private non-bot chat",async()=
  assert.equal(await matchingChat([{...update,message:{...update.message,text:"/start "+"b".repeat(32)}}],row,now),null);
 });
 test("daily and realized alerts are clearly virtual and no pre-link trades",()=>{
- const run={id:"r",strategy:{market:"BTC",direction:"LONG"},data_status:"OK",state:{equity:101,realized:1,position:null,trades:[{entryAt:now-100000,exitBar:now-60000,netPnl:1,reason:"TP"},{entryAt:1,exitBar:2,netPnl:32,reason:"TP"}]}};
+ const run={id:"r",name:"Test",settings:{balance:100},status:"RUNNING",strategy:{market:"BTC",direction:"LONG"},data_status:"OK",state:{equity:101,realized:1,count:1,wins:1,queuedEntry:null,position:null,trades:[{entryAt:now-100000,exitBar:now-60000,netPnl:1,reason:"TP"},{entryAt:1,exitBar:2,netPnl:32,reason:"TP"}]}};
  const events=paperNotifications([run],link,now,site);
  assert.equal(events.length,2);assert.ok(events.every(e=>e.text.includes("virtual only")));
  assert.match(events[1].text,/\$1\.00/);
@@ -48,4 +48,14 @@ test("kill state decoding fails closed on malformed RPC response",async()=>{
   globalThis.fetch=async()=>Response.json({result:"0x"+"0".repeat(191)+"1"});assert.equal(await readPolicyKill(wallet),true);
   globalThis.fetch=async()=>Response.json({result:"0x"+"0".repeat(191)+"2"});await assert.rejects(readPolicyKill(wallet));
  }finally{globalThis.fetch=original;}
+});
+
+test("partial alerts retain identical key after final close, daily digest labels aggregate and per-run PnL",()=>{
+  const p={bar:now-60000,price:105,notional:50,netPnl:2.5,fees:0};
+  const run={id:"r",name:"Agent",settings:{balance:100},status:"RUNNING",strategy:{market:"BTC",direction:"LONG"},data_status:"OK",state:{equity:105,realized:2.5,count:0,wins:0,queuedEntry:null,position:{entryAt:now-100000,partial:p},trades:[]}};
+  const a=paperNotifications([run],link,now,site);
+  assert.match(a[0].text,/Agent · BTC LONG/);assert.match(a[0].text,/Open net\*: \$2\.50/);assert.match(a[1].text,/partial TP/);
+  const b=paperNotifications([{...run,state:{...run.state,position:null,trades:[{entryAt:now-100000,exitBar:now,netPnl:5,reason:"TARGET",partial:p}]}}],link,now,site);
+  assert.equal(a[1].key,b[1].key);assert.match(b[2].text,/includes partial/);
+  assert.equal(paperNotifications([run],{...link,daily:false,linked_at:now-1000},now,site).length,0);
 });

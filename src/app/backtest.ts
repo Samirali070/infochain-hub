@@ -2,10 +2,11 @@
 import {assessStrategy,closedCandles,frameMs,parseStrategyProposal,type Candle,type Strategy,type CandleFrames} from "./strategyEngine.ts";
 
 export type Ohlc=Candle & {open:number;high:number;low:number};
-export type BacktestSettings={balance:number;collateral:number;leverage:number;stopPct:number;targetPct:number;maxBars:number;feeBps:number;slippageBps:number;breakEvenAfterPct?:number;trailPct?:number};
-export const defaultBacktestSettings:BacktestSettings={balance:1000,collateral:100,leverage:1,stopPct:2,targetPct:4,maxBars:24,feeBps:10,slippageBps:5,breakEvenAfterPct:0,trailPct:0};
+export type BacktestSettings={balance:number;collateral:number;leverage:number;stopPct:number;targetPct:number;maxBars:number;feeBps:number;slippageBps:number;breakEvenAfterPct?:number;trailPct?:number;entryMode?:"SINGLE"|"DCA"|"GRID";entryCount?:number;entryIntervalBars?:number;gridStepPct?:number;partialTargetPct?:number;partialClosePct?:number};
+export const defaultBacktestSettings:BacktestSettings={balance:1000,collateral:100,leverage:1,stopPct:2,targetPct:4,maxBars:24,feeBps:10,slippageBps:5,breakEvenAfterPct:0,trailPct:0,entryMode:"SINGLE",entryCount:3,entryIntervalBars:2,gridStepPct:.5,partialTargetPct:0,partialClosePct:50};
 export type ExitReason="STOP"|"TARGET"|"TIME"|"END"|"MARGIN";
-export type SimTrade={entryAt:number;exitBar:number;entryPrice:number;exitPrice:number;notional:number;netPnl:number;fees:number;reason:ExitReason;bars:number};
+export type PartialExit={bar:number;price:number;netPnl:number;fees:number;notional:number};
+export type SimTrade={entryAt:number;exitBar:number;entryPrice:number;exitPrice:number;notional:number;netPnl:number;fees:number;reason:ExitReason;bars:number;entries?:number;partial?:PartialExit};
 type EquityPoint={timestamp:number;equity:number};
 export type BacktestResult={
   settings:BacktestSettings;from:number;to:number;received:number;completed:number;evaluated:number;signals:number;skippedCapital:number;
@@ -17,6 +18,12 @@ export function validateBacktestSettings(s:BacktestSettings,direction:Strategy["
     !range(s.leverage,1,10)||!range(s.stopPct,0.01,90)||!range(s.targetPct,0.01,direction==="SHORT"?99:500)||
     !range(s.maxBars,1,1000)||!Number.isInteger(s.maxBars)||!range(s.feeBps,0,100)||!range(s.slippageBps,0,500)||
     s.collateral*s.leverage>1e6||!range(s.breakEvenAfterPct===undefined?0:s.breakEvenAfterPct,0,90)||!range(s.trailPct===undefined?0:s.trailPct,0,90))throw new Error("Invalid simulation settings. Check balance, collateral, leverage, exits and costs.");
+  const mode=s.entryMode===undefined?"SINGLE":s.entryMode;
+  const count=s.entryCount===undefined?3:s.entryCount,interval=s.entryIntervalBars===undefined?2:s.entryIntervalBars,grid=s.gridStepPct===undefined?.5:s.gridStepPct;
+  const partial=s.partialTargetPct===undefined?0:s.partialTargetPct, fraction=s.partialClosePct===undefined?50:s.partialClosePct;
+  if(!["SINGLE","DCA","GRID"].includes(mode)||!Number.isInteger(count)||!range(count,2,5)||!Number.isInteger(interval)||!range(interval,1,100)||!range(grid,.01,30)||
+    (mode==="GRID"&&grid*(count-1)>=s.stopPct)||!range(partial,0,s.targetPct)||partial===s.targetPct||!range(fraction,1,99))
+    throw new Error("Invalid ladder or partial exit. Grid levels must be inside the initial stop; partial target must precede final target.");
   return {...s};
 }
 function price(value:unknown){
@@ -37,7 +44,7 @@ export function completedOhlc(raw:unknown,timeframe:Strategy["timeframe"],now:nu
     return {timestamp:c.timestamp,open,high,low,close};
   });
 }
-export type SimPosition={entryAt:number;entryIndex:number;entryPrice:number;quantity:number;notional:number;entryFee:number;stop:number;target:number;marginTrigger:number};
+export type SimPosition={entryAt:number;entryIndex:number;entryPrice:number;quantity:number;notional:number;entryFee:number;stop:number;target:number;marginTrigger:number;collateral?:number;entries?:number;anchor?:number;lastEntryAt?:number;totalNotional?:number;partial?:PartialExit};
 const exitFill=(raw:number,side:number,slippage:number)=>raw*(1-side*slippage);
 export function closeValue(p:SimPosition,raw:number,side:number,slippage:number,fee:number,collateral:number){
   const fill=exitFill(raw,side,slippage);
@@ -73,6 +80,64 @@ export function managedStop(p:SimPosition,close:number,side:number,cfg:BacktestS
   if(trail>0&&favorable>=trail-1e-10)tighten(close*(1-side*trail/100));
   return stop===p.stop?p:{...p,stop};
 }
+// A finite ladder shares one total margin cap; the simulator never replenishes a campaign after a partial exit.
+export const trancheCount=(cfg:BacktestSettings)=>cfg.entryMode&&cfg.entryMode!=="SINGLE"?(cfg.entryCount??3):1;
+export const positionMargin=(p:SimPosition,cfg:BacktestSettings)=>p.collateral??cfg.collateral;
+const trancheMargin=(cfg:BacktestSettings)=>cfg.collateral/trancheCount(cfg);
+export function canFundEntry(p:SimPosition|null,cash:number,cfg:BacktestSettings){
+  const next=trancheMargin(cfg);
+  return cash>=(p?positionMargin(p,cfg):0)+next+next*cfg.leverage*cfg.feeBps/10000;
+}
+export function wantsAdd(p:SimPosition,b:Ohlc,step:number,side:number,cfg:BacktestSettings){
+  const entries=p.entries??1;
+  if(p.partial||entries>=trancheCount(cfg))return false;
+  if(cfg.entryMode==="DCA")return (b.timestamp-(p.lastEntryAt??p.entryAt))/step+1>=(cfg.entryIntervalBars??2);
+  if(cfg.entryMode==="GRID")return side*(b.close/(p.anchor??p.entryPrice)-1)<=-(cfg.gridStepPct??.5)*entries/100+1e-10;
+  return false;
+}
+export function fillEntry(p:SimPosition|null,b:Ohlc,side:number,cfg:BacktestSettings,index:number,cash:number){
+  if(!canFundEntry(p,cash,cfg))return null;
+  const slippage=cfg.slippageBps/10000,fee=cfg.feeBps/10000,margin=trancheMargin(cfg);
+  // Never add to a position that has an exit at this opening price.
+  if(p&&(p.partial||(p.entries??1)>=trancheCount(cfg)||trigger(p,{...b,high:b.open,low:b.open,close:b.open},side)||partialTouched(p,b.open,side,cfg)))return null;
+  const notional=margin*cfg.leverage,entryFee=notional*fee,fill=b.open*(1+side*slippage);
+  const quantity=(p?.quantity??0)+notional/fill,total=(p?.notional??0)+notional,collateral=(p?positionMargin(p,cfg):0)+margin,entryPrice=total/quantity;
+  const marginFill=side===1?(entryPrice-collateral/quantity)/(1-fee):(entryPrice+collateral/quantity)/(1+fee);
+  const rawStop=entryPrice*(1-side*cfg.stopPct/100);
+  const stop=p?(side===1?Math.max(p.stop,rawStop):Math.min(p.stop,rawStop)):rawStop;
+  const position:SimPosition={entryAt:p?.entryAt??b.timestamp,entryIndex:p?.entryIndex??index,entryPrice,quantity,notional:total,entryFee:(p?.entryFee??0)+entryFee,
+    stop,target:entryPrice*(1+side*cfg.targetPct/100),marginTrigger:marginFill/(1-side*slippage)};
+  if(trancheCount(cfg)>1)Object.assign(position,{collateral,entries:(p?.entries??0)+1,anchor:p?.anchor??fill,lastEntryAt:b.timestamp,totalNotional:total});
+  return {position,entryFee};
+}
+function partialTouched(p:SimPosition,price:number,side:number,cfg:BacktestSettings){
+  const pct=cfg.partialTargetPct??0;
+  return pct>0&&!p.partial&&side*(price/p.entryPrice-1)>=pct/100-1e-10;
+}
+/** Single-bar accounting shared by historical and forward simulation. Partial fills are proportional
+ * and remain part of the final campaign; realizedDelta includes only newly closed exposure. */
+export function processPosition(position:SimPosition,b:Ohlc,side:number,cfg:BacktestSettings,bars:number,end=false){
+  let p=position,cashDelta=0,realizedDelta=0;
+  const fee=cfg.feeBps/10000,slippage=cfg.slippageBps/10000;
+  const decision=trigger(p,b,side);
+  if((!decision||decision.reason==="TARGET")&&partialTouched(p,side===1?b.high:b.low,side,cfg)){
+    const fraction=(cfg.partialClosePct??50)/100,margin=positionMargin(p,cfg);
+    const slice={...p,quantity:p.quantity*fraction,notional:p.notional*fraction,entryFee:p.entryFee*fraction};
+    const v=closeValue(slice,p.entryPrice*(1+side*(cfg.partialTargetPct??0)/100),side,slippage,fee,margin*fraction);
+    const partial:PartialExit={bar:b.timestamp,price:v.fill,netPnl:v.pnl-slice.entryFee,fees:slice.entryFee+v.exitFee,notional:slice.notional};
+    cashDelta+=v.pnl;realizedDelta+=partial.netPnl;
+    p={...p,quantity:p.quantity*(1-fraction),notional:p.notional*(1-fraction),entryFee:p.entryFee*(1-fraction),collateral:margin*(1-fraction),totalNotional:p.totalNotional??p.notional,partial};
+  }
+  const exit=decision??(bars>=cfg.maxBars?{raw:b.close,reason:"TIME" as const}:end?{raw:b.close,reason:"END" as const}:null);
+  if(!exit)return {position:managedStop(p,b.close,side,cfg),cashDelta,realizedDelta,closed:null};
+  const v=closeValue(p,exit.raw,side,slippage,fee,positionMargin(p,cfg)),legNet=v.pnl-p.entryFee;
+  cashDelta+=v.pnl;realizedDelta+=legNet;
+  const closed:SimTrade={entryAt:p.entryAt,exitBar:b.timestamp,entryPrice:p.entryPrice,exitPrice:v.fill,notional:p.totalNotional??p.notional,
+    netPnl:legNet+(p.partial?.netPnl??0),fees:p.entryFee+v.exitFee+(p.partial?.fees??0),reason:v.exhausted?"MARGIN":exit.reason,bars};
+  if(p.entries!==undefined)closed.entries=p.entries;
+  if(p.partial)closed.partial=p.partial;
+  return {position:null,cashDelta,realizedDelta,closed};
+}
 export function runBacktest(raw:unknown,strategy:Strategy,input:BacktestSettings,now=Date.now(),higher:CandleFrames={}):BacktestResult{
   const s=parseStrategyProposal({strategy,reason:"Simulation"}).strategy!;
   const cfg=validateBacktestSettings(input,s.direction);
@@ -81,36 +146,27 @@ export function runBacktest(raw:unknown,strategy:Strategy,input:BacktestSettings
   const first=candles.length-scan.history.length;
   const matched=new Set(scan.history.filter(b=>b.matched).map(b=>b.timestamp));
   const side=s.direction==="LONG"?1:-1,fee=cfg.feeBps/10000,slippage=cfg.slippageBps/10000;
-  const interval=frameMs[s.timeframe],notional=cfg.collateral*cfg.leverage;
+  const interval=frameMs[s.timeframe];
   let cash=cfg.balance,position:SimPosition|null=null,skippedCapital=0;
   let peak=cash,maxDrawdownPct=0;
   const equity:EquityPoint[]=[{timestamp:candles[first].timestamp,equity:cash}],trades:SimTrade[]=[];
   for(let i=first;i<candles.length;i++){
     const b=candles[i];
     // Signal only known at the preceding close; entries always use the next open.
-    if(!position&&i>first&&matched.has(candles[i-1].timestamp)){
-      const entryFee=notional*fee;
-      if(cash>=cfg.collateral+entryFee){
-        const entryPrice=b.open*(1+side*slippage),quantity=notional/entryPrice;
-        const marginFill=side===1?(entryPrice-cfg.collateral/quantity)/(1-fee):(entryPrice+cfg.collateral/quantity)/(1+fee);
-        position={entryAt:b.timestamp,entryIndex:i,entryPrice,quantity,notional,entryFee,
-          stop:entryPrice*(1-side*cfg.stopPct/100),target:entryPrice*(1+side*cfg.targetPct/100),
-          marginTrigger:marginFill/(1-side*slippage)};
-        cash-=entryFee;
-      }else skippedCapital++;
+    const wantsEntry=i>first&&(!position?matched.has(candles[i-1].timestamp):wantsAdd(position,candles[i-1],interval,side,cfg));
+    if(wantsEntry){
+      if(!canFundEntry(position,cash,cfg))skippedCapital++;
+      else{
+        const fill=fillEntry(position,b,side,cfg,i,cash);
+        if(fill){position=fill.position;cash-=fill.entryFee;}
+      }
     }
     if(position){
-      const p=position,bars=i-p.entryIndex+1;
-      const decision=trigger(p,b,side)??(bars>=cfg.maxBars?{raw:b.close,reason:"TIME" as const}:i===candles.length-1?{raw:b.close,reason:"END" as const}:null);
-      if(decision){
-        const v=closeValue(p,decision.raw,side,slippage,fee,cfg.collateral);
-        cash=Math.max(0,cash+v.pnl);
-        trades.push({entryAt:p.entryAt,exitBar:b.timestamp,entryPrice:p.entryPrice,exitPrice:v.fill,notional:p.notional,
-          netPnl:v.pnl-p.entryFee,fees:p.entryFee+v.exitFee,reason:v.exhausted?"MARGIN":decision.reason,bars});
-        position=null;
-      }else position=managedStop(p,b.close,side,cfg);
+      const next=processPosition(position,b,side,cfg,i-position.entryIndex+1,i===candles.length-1);
+      cash=Math.max(0,cash+next.cashDelta);position=next.position;
+      if(next.closed)trades.push(next.closed);
     }
-    const value=position?cash+closeValue(position,b.close,side,slippage,fee,cfg.collateral).pnl:cash;
+    const value=position?cash+closeValue(position,b.close,side,slippage,fee,positionMargin(position,cfg)).pnl:cash;
     const marked=Math.max(0,value);
     peak=Math.max(peak,marked);
     maxDrawdownPct=Math.max(maxDrawdownPct,(peak-marked)/peak*100);

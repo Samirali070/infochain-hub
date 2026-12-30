@@ -1,8 +1,9 @@
 "use client";
 import {useRef,useState} from "react";
 import {sdk} from "./gmx";
-import {defaultBacktestSettings,runBacktest,validateBacktestSettings,type BacktestSettings,type BacktestResult} from "./backtest";
+import {runBacktest,validateBacktestSettings,type BacktestSettings,type BacktestResult} from "./backtest";
 import {fetchStrategyCandles,higherCandles,type Strategy} from "./strategyEngine";
+import SimulationManagement,{simulationFields,parseSimulationFields} from "./SimulationManagement";
 import type {ScanLimit} from "./marketScanner";
 
 const fmt=(n:number)=>n.toLocaleString("en-US",{maximumFractionDigits:2});
@@ -11,7 +12,7 @@ const tone=(n:number)=>n>0?"text-emerald-300":n<0?"text-red-300":"text-zinc-100"
 const input="w-full mt-1 border border-zinc-700 rounded-sm bg-[#07090c] px-2 py-2 text-xs text-white focus:border-cyan-500 outline-none";
 const labels:{key:keyof BacktestSettings;label:string;min:number;max:number;step:number}[]=[
   {key:"balance",label:"Starting balance ($)",min:1,max:1e7,step:.01},
-  {key:"collateral",label:"Margin / trade ($)",min:.01,max:1e6,step:.01},
+  {key:"collateral",label:"Total margin ($)",min:.01,max:1e6,step:.01},
   {key:"leverage",label:"Leverage (x)",min:1,max:10,step:.1},
   {key:"stopPct",label:"Stop loss (%)",min:.01,max:90,step:.1},
   {key:"targetPct",label:"Take profit (%)",min:.01,max:500,step:.1},
@@ -35,13 +36,13 @@ function EquityChart({result}:{result:BacktestResult}){
   </div>;
 }
 export default function BacktestPanel({strategy,limit,enabled,busy}:{strategy:Strategy;limit:ScanLimit;enabled:boolean;busy:boolean}){
-  const [values,setValues]=useState<Record<keyof BacktestSettings,string>>(()=>Object.fromEntries(Object.entries(defaultBacktestSettings).map(([k,v])=>[k,String(v)])) as Record<keyof BacktestSettings,string>);
+  const [values,setValues]=useState(simulationFields);
   const [result,setResult]=useState<BacktestResult|null>(null);
   const [error,setError]=useState("");
   const [running,setRunning]=useState(false);
   const lock=useRef(false);
   const disabled=!enabled||busy||running;
-  function edit(key:keyof BacktestSettings,value:string){
+  function edit(key:string,value:string){
     setValues(p=>({...p,[key]:value}));setResult(null);setError("");
   }
   async function run(){
@@ -49,7 +50,7 @@ export default function BacktestPanel({strategy,limit,enabled,busy}:{strategy:St
     lock.current=true;setRunning(true);setError("");setResult(null);
     try{
       if(Object.values(values).some(v=>!v.trim()))throw new Error("Complete all simulation inputs.");
-      const cfg=validateBacktestSettings(Object.fromEntries(Object.entries(values).map(([k,v])=>[k,Number(v)])) as BacktestSettings,strategy.direction);
+      const cfg=validateBacktestSettings(parseSimulationFields(values),strategy.direction);
       const raw=await fetchStrategyCandles(strategy,strategy.market,limit,p=>sdk.fetchOhlcv(p));
       const now=Date.now();
       setResult(runBacktest(raw[strategy.timeframe],strategy,cfg,now,higherCandles(strategy,raw,now)));
@@ -72,7 +73,7 @@ export default function BacktestPanel({strategy,limit,enabled,busy}:{strategy:St
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {labels.slice(0,8).map(f=><label className="text-[10px] text-zinc-400" key={f.key}>{f.label}<input className={input} type="number" step={f.step} min={f.min} max={f.key==="targetPct"&&strategy.direction==="SHORT"?99:f.max} value={values[f.key]} onChange={e=>edit(f.key,e.target.value)} disabled={disabled}/></label>)}
       </div>
-      <details className="text-[10px] text-zinc-400"><summary className="cursor-pointer text-cyan-200">Position management</summary><div className="grid grid-cols-2 gap-2 mt-2">{labels.slice(8).map(f=><label className="text-[10px] text-zinc-400" key={f.key}>{f.label}<input className={input} type="number" step={f.step} min={f.min} max={f.key==="targetPct"&&strategy.direction==="SHORT"?99:f.max} value={values[f.key]} onChange={e=>edit(f.key,e.target.value)} disabled={disabled}/></label>)}</div><p className="mt-2">0 = off. Updates at close for the next bar; break-even excludes costs.</p></details>
+      <SimulationManagement values={values} edit={edit} disabled={disabled}/>
       <p className="text-[10px] text-zinc-400">Editable simulation assumptions, not live GMX fees. {limit} candles requested · 100 bps = 1%.</p>
       <button className="w-full border border-cyan-700 bg-cyan-950/30 px-3 py-2 text-[10px] font-bold tracking-wider text-cyan-200 hover:border-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed" disabled={disabled} onClick={run}>{running?"RUNNING…":"RUN BACKTEST"}</button>
       {error&&<p role="alert" className="text-[11px] text-red-300">{error}</p>}
@@ -87,13 +88,13 @@ export default function BacktestPanel({strategy,limit,enabled,busy}:{strategy:St
           <summary className="cursor-pointer text-cyan-300">Trade history ({result.trades.length})</summary>
           <div className="max-h-64 overflow-auto mt-2"><table className="w-full text-[10px] text-left whitespace-nowrap">
             <thead className="sticky top-0 bg-[#0d1015] text-zinc-400"><tr>{["Entry","Exit bar","Entry $","Exit $","Reason","PnL $"].map(k=><th key={k} className="p-2 font-normal">{k}</th>)}</tr></thead>
-            <tbody>{result.trades.slice().reverse().map(t=><tr key={t.entryAt} className="border-t border-zinc-800"><td className="p-2">{new Date(t.entryAt).toLocaleString()}</td><td className="p-2">{new Date(t.exitBar).toLocaleString()}</td><td className="p-2">{fmt(t.entryPrice)}</td><td className="p-2">{fmt(t.exitPrice)}</td><td className="p-2">{t.reason}</td><td className={"p-2 "+tone(t.netPnl)}>{signed(t.netPnl)}</td></tr>)}</tbody>
+            <tbody>{result.trades.slice().reverse().map(t=><tr key={t.entryAt} className="border-t border-zinc-800"><td className="p-2">{new Date(t.entryAt).toLocaleString()}</td><td className="p-2">{new Date(t.exitBar).toLocaleString()}</td><td className="p-2">{fmt(t.entryPrice)}</td><td className="p-2">{fmt(t.exitPrice)}</td><td className="p-2">{t.reason}{t.partial?" · partial":""}{t.entries&&t.entries>1?" · "+t.entries+" entries":""}</td><td className={"p-2 "+tone(t.netPnl)}>{signed(t.netPnl)}</td></tr>)}</tbody>
           </table></div>
         </details>}
       </div>}
       <details className="text-[10px] text-zinc-400">
         <summary className="cursor-pointer">Simulation assumptions & limitations</summary>
-        <p className="mt-2 leading-relaxed">GMX Sepolia-configured OHLC only. Closed signals enter next candle open; one fixed-margin position at a time. Stop/target distances use entry fill price. Break-even moves stop to gross entry when the configured favorable close move is reached; fees/slippage still apply. Trailing activates after a favorable close move of its distance, then tightens only at completed closes for subsequent bars. Neither loosens the stop. Same-bar ambiguity favors the stop; adverse gaps fill at open, favorable gaps at target. Exit at max holding bars or end of history. Fees and adverse slippage modeled per side; drawdown sampled at candle close. Margin exhaustion is an isolated collateral-loss proxy, not GMX liquidation. No funding, borrowing, keeper/gas fees, liquidity/market impact or actual fills. Historical performance does not predict future returns.</p>
+        <p className="mt-2 leading-relaxed">GMX Sepolia-configured OHLC only. Closed signals enter next candle open; one capped-margin campaign at a time. Stop/target distances use entry fill price. Break-even moves stop to gross entry when the configured favorable close move is reached; fees/slippage still apply. Trailing activates after a favorable close move of its distance, then tightens only at completed closes for subsequent bars. Neither loosens the stop. A finite DCA/grid ladder splits the total margin; adds happen at the next opening after a qualifying completed candle, never at the grid threshold itself. Partial TP closes a proportional slice and its results are included in the final campaign. Same-bar ambiguity favors the stop; adverse gaps fill at open, favorable gaps at target. Exit at max holding bars or end of history. Fees and adverse slippage modeled per side; drawdown sampled at candle close. Margin exhaustion is an isolated collateral-loss proxy, not GMX liquidation. No funding, borrowing, keeper/gas fees, liquidity/market impact or actual fills. Historical performance does not predict future returns.</p>
       </details>
       <p className="text-[10px] text-amber-300">Research only · no orders or wallet actions. Funding, gas and actual GMX liquidation not modeled.</p>
     </div>
