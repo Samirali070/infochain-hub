@@ -3,18 +3,7 @@
 import { useEffect, useState } from "react";
 import { sdk } from "./gmx";
 
-type Trade = {
-  id: string;
-  account: string;
-  marketAddress?: string;
-  isLong?: boolean;
-  orderType: number;
-  eventName: string;
-  sizeDeltaUsd?: string;
-  pnlUsd?: string;
-  timestamp: number;
-  transactionHash: string;
-};
+import {parseTradeHistory,exitPnl,type Trade} from "./tradeEvidence";
 
 function usd(value: unknown) {
   if (
@@ -33,21 +22,6 @@ function usd(value: unknown) {
   }).format(n);
 }
 
-function isTrade(value: unknown): value is Trade {
-  if (typeof value !== "object" || value === null) return false;
-
-  const r = value as Record<string, unknown>;
-
-  return (
-    typeof r.id === "string" &&
-    typeof r.account === "string" &&
-    typeof r.orderType === "number" &&
-    typeof r.eventName === "string" &&
-    typeof r.timestamp === "number" &&
-    typeof r.transactionHash === "string"
-  );
-}
-
 function orderName(type: number) {
   const names: Record<number, string> = {
     0: "MARKET SWAP",
@@ -57,7 +31,8 @@ function orderName(type: number) {
     4: "MARKET DECREASE",
     5: "LIMIT DECREASE",
     6: "STOP LOSS",
-    7: "LIQUIDATION"
+    7: "LIQUIDATION",
+    8: "STOP INCREASE"
   };
 
   return names[type] || `ORDER TYPE ${type}`;
@@ -94,25 +69,8 @@ export default function TradeHistory({
           limit: 50
         });
 
-        const rows: unknown = Array.isArray(response)
-          ? response
-          : typeof response === "object" && response !== null
-          ? (response as Record<string, unknown>).trades
-          : undefined;
-
-        if (!Array.isArray(rows) || !rows.every(isTrade)) {
-          throw new Error("Unexpected GMX history format.");
-        }
-
-        const filtered = rows.filter(
-          t => t.account.toLowerCase() === address.toLowerCase()
-        );
-
-        if (active) {
-          setTrades(
-            [...filtered].sort((a, b) => b.timestamp - a.timestamp)
-          );
-        }
+        const filtered=parseTradeHistory(response,address);
+        if(active)setTrades(filtered);
       } catch (e) {
         if (active) {
           setError(
@@ -191,7 +149,7 @@ export default function TradeHistory({
         <table className="w-full min-w-[640px] text-left text-[10px]">
           <thead className="sticky top-0 bg-[#0d1015] text-zinc-500">
             <tr className="border-b border-zinc-800">
-              {["MARKET", "SIDE", "TYPE", "SIZE", "GMX PNL", "STATUS", "TIME", "TX"].map(label => (
+              {["MARKET", "SIDE", "TYPE", "SIZE", "EXIT PNL", "STATUS", "TIME", "TX"].map(label => (
                 <th key={label} className="px-2 py-2 font-medium whitespace-nowrap">
                   {label}
                 </th>
@@ -207,6 +165,7 @@ export default function TradeHistory({
                 : "—";
 
               const executed = t.eventName === "OrderExecuted";
+              const pnl=exitPnl(t);
 
               const validHash =
                 /^0x[0-9a-fA-F]{64}$/.test(t.transactionHash);
@@ -240,13 +199,13 @@ export default function TradeHistory({
                   </td>
 
                   <td className={`px-2 py-3 whitespace-nowrap ${
-                    !executed || t.pnlUsd == null
+                    pnl == null
                       ? "text-zinc-500"
-                      : Number(t.pnlUsd) < 0
+                      : Number(pnl) < 0
                       ? "text-red-300"
                       : "text-emerald-300"
                   }`}>
-                    {executed ? usd(t.pnlUsd) : "—"}
+                    {usd(pnl)}
                   </td>
 
                   <td className={`px-2 py-3 ${
@@ -280,7 +239,7 @@ export default function TradeHistory({
       </div>
 
       <p className="text-zinc-600">
-        Latest 50 GMX trade events · Arbitrum Sepolia
+        Latest 50 GMX trade events · exit PnL is provider-reported, not fee-adjusted net PnL · Arbitrum Sepolia
       </p>
     </div>
   );

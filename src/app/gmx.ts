@@ -34,25 +34,21 @@ export async function marketInfo(name: "BTC" | "ETH" | "LINK") {
   const usdc = tokens.find((t) => t.symbol === "USDC.SG");
   const index = tokens.find((t) => market && same(t.address, market.indexTokenAddress));
   if (!market || !usdc || !index) throw new Error(`${name} is not available on GMX testnet.`);
-  let price = 0;
-  try {
-    const c = (await sdk.fetchOhlcv({ symbol: name, timeframe: "1m", limit: 2 })) as unknown as { timestamp: number; close: number }[];
-    price = Number([...c].sort((a, b) => b.timestamp - a.timestamp)[0].close);
-  } catch {
-    const res = await fetch("https://arbitrum-api.gmxinfra.io/prices/tickers");
-    const rows = (await res.json()) as { tokenSymbol?: string; minPrice?: string; maxPrice?: string }[];
-    const match = rows.find((r) => String(r.tokenSymbol || "").toUpperCase() === name);
-    if (match?.minPrice) price = Number(match.minPrice) / Math.pow(10, 30 - index.decimals);
-  }
-  const tier = market.leverageTiers?.[0];
-  const minCollateralFactor = tier?.minCollateralFactor ? Number(tier.minCollateralFactor) / 1e30 : 0.005;
-  const minPositionSizeUsd = market.minPositionSizeUsd ? Number(market.minPositionSizeUsd) / 1e30 : 0;
-  const minCollateralUsd = market.minCollateralUsd ? Number(market.minCollateralUsd) / 1e30 : 0;
-  return { market: market.marketTokenAddress, usdc, decimals: index.decimals, price, minCollateralFactor, minPositionSizeUsd, minCollateralUsd };
+  const prices=await sdk.fetchTokenPrices({signal:AbortSignal.timeout(8000)});
+  const stamp=prices.originTs<1e12?prices.originTs*1000:prices.originTs;
+  const oracle=Object.entries(prices.prices).find(([address])=>same(address,index.address))?.[1];
+  if(!oracle||!isFreshQuote(stamp)||oracle.minPrice<=BigInt(0)||oracle.maxPrice<oracle.minPrice)throw Error("GMX Sepolia oracle price unavailable or stale.");
+  const price=Number((oracle.minPrice+oracle.maxPrice)/BigInt(2))/1e30;
+  const factors=market.leverageTiers?.map(t=>Number(t.minCollateralFactor)/1e30)??[];
+  const minCollateralFactor=factors.length?Math.max(...factors):NaN;
+  const minPositionSizeUsd = Number(market.minPositionSizeUsd??NaN)/1e30;
+  const minCollateralUsd = Number(market.minCollateralUsd??NaN)/1e30;
+  return { market: market.marketTokenAddress, usdc, decimals: index.decimals, price, stamp, minCollateralFactor, minPositionSizeUsd, minCollateralUsd };
 }
 
 export async function usdcBalance(user: string) {
-  const { usdc } = await marketInfo("BTC");
+  const usdc=(await sdk.fetchTokens()).find(t=>t.symbol==="USDC.SG");
+  if(!usdc)throw Error("GMX Sepolia collateral unavailable.");
   const signer = await strictSigner(user);
   return Number(await new Contract(usdc.address, ERC20, signer).balanceOf(user)) / 10 ** usdc.decimals;
 }
@@ -150,7 +146,7 @@ async function sendUnchecked(user: string, ...orders: Order[]) {
   return sendWithSigner(user, await strictSigner(user), orders);
 }
 
-async function sendWithSigner(user: string, signer: JsonRpcSigner, orders: Order[], beforeSend?: () => Promise<void>) {
+async function sendWithSigner(user: string, signer: JsonRpcSigner, orders: Order[], beforeSend?: () => Promise<void>, onBroadcast?: (hash:string)=>Promise<void>) {
   const from = await signer.getAddress();
 
   if (!same(from, user)) {
@@ -178,6 +174,8 @@ async function sendWithSigner(user: string, signer: JsonRpcSigner, orders: Order
       await assertWalletContext(window.ethereum,user);
       const tx = await router.multicall(calls, { value: fee * BigInt(orders.length), ...gas() });
       broadcast = true;
+      // Record the reported hash before waiting for a receipt; logging failure cannot trigger a resend.
+      if(onBroadcast)await onBroadcast(tx.hash).catch(()=>{});
       // Once broadcast, never retry a transaction on a receipt/wait error.
       // Keep its hash even if the RPC cannot confirm it.
       let receipt;
@@ -224,6 +222,7 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
     throw new Error("Market price unavailable.");
   }
 
+  if(!exactCents(margin)||!exactCents(margin*leverage)||!Number.isFinite(m.minCollateralUsd)||!Number.isFinite(m.minPositionSizeUsd)||margin<m.minCollateralUsd||margin*leverage<m.minPositionSizeUsd)throw Error("Exact cent collateral and size must meet GMX market minimums.");
   if (stopLoss || takeProfit) {
     const liquidation = estimateEntryLiquidation(m.price, leverage, m.minCollateralFactor, isLong);
     validateTriggers(isLong, m.price, liquidation, stopLoss ?? 0, takeProfit ?? 0);
@@ -247,6 +246,16 @@ export async function openPosition(user: string, name: "BTC" | "ETH" | "LINK", i
     if(receipt?.status!==1)throw Error("Token approval not verified.");
   }
   if (!(await chainAllows(user, margin, leverage))) throw new Error("Blocked by on-chain guardrails.");
+  // A collateral approval can leave the original price stale. Do not silently reprice an already reviewed order.
+  if(!isFreshQuote(m.stamp))throw Error("Market quote expired. Review the current price before ordering.");
+  if(stopLoss||takeProfit){
+    const fresh=await marketInfo(name);
+    if(!same(fresh.market,m.market)||!same(fresh.usdc.address,m.usdc.address)||!isFreshQuote(m.stamp))throw Error("Market changed. Review again.");
+    validateTriggers(isLong,fresh.price,estimateEntryLiquidation(fresh.price,leverage,fresh.minCollateralFactor,isLong),stopLoss??0,takeProfit??0);
+    const positions=await sdk.fetchPositionsInfo({address:user});
+    if(!Array.isArray(positions)||positions.some(p=>!same(p.account,user)||same(p.marketAddress,m.market)&&same(p.collateralTokenAddress,m.usdc.address)&&p.isLong===isLong&&BigInt(p.sizeInUsd)>BigInt(0)))throw Error("Position changed or unavailable. Review again.");
+  }
+  if(!isFreshQuote(m.stamp))throw Error("Market quote expired. Review again.");
   const size = parseUnits((margin * leverage).toFixed(2), 30);
   const scale = BigInt("1" + "0".repeat(m.decimals));
   if (limitPrice && limitPrice > 0) {
@@ -417,7 +426,7 @@ export async function reviewAiPerp(user: string, intent: PerpIntent, policy: Pro
   const liquidation = estimateEntryLiquidation(priceUsd,intent.leverage,factor,isLong);
   if (liquidation === undefined) throw new Error("Liquidation estimate unavailable.");
   if (intent.stop_loss !== null) validateTriggers(isLong,isLong ? low : high,liquidation,intent.stop_loss,0);
-  if (!Array.isArray(positions) || !Array.isArray(orders)) throw new Error("Account state unavailable.");
+  if (!Array.isArray(positions) || !Array.isArray(orders) || positions.some(p=>!same(p.account,user)) || orders.some(o=>!same(o.account,user))) throw new Error("Account state unavailable.");
   if (positions.some(p => same(p.marketAddress,market.marketTokenAddress) && p.isLong === isLong && BigInt(p.sizeInUsd)>BigInt(0))) throw new Error("Existing matching position. Review it in Positions instead.");
   if (orders.some(o => same(o.marketAddress,market.marketTokenAddress) && o.isLong === isLong)) throw new Error("Existing pending or trigger order. Review Open Orders first.");
   const amount = parseUnits(intent.collateral_usdc.toFixed(2),collateral.decimals);
@@ -478,7 +487,15 @@ export async function submitAiPerp(user:string,intent:PerpIntent,policy:Proposal
       orders.push({market:review.market,collateral:review.collateral,size,worst:slip.bound,trigger:trigger30/scale,type:6,isLong,margin:BigInt(0)});
     }
     let reserved = false;
-    return sendWithSigner(user,signer,orders,async () => {
+    let journaled=false;
+    const report=async(hash:string)=>{
+      try{
+        const response=await fetch("/api/ai/budget",{method:"PATCH",headers:{"Content-Type":"application/json","x-infochain-wallet":user},body:JSON.stringify({signalKey,hash}),signal:AbortSignal.timeout(6000)});
+        if(response.ok&&(await response.json()).ok===true)journaled=true;
+      }catch{/* No retry of an order because of journal failure. */}
+    };
+    let originalHash="";
+    const outcome=await sendWithSigner(user,signer,orders,async () => {
       await recheck();
       if (!reserved) {
         const response=await fetch("/api/ai/budget",{method:"POST",headers:{"Content-Type":"application/json","x-infochain-wallet":user},body:JSON.stringify({intent,slippage:policy.maxSlippage,signalKey,signal}),signal:AbortSignal.timeout(25000)});
@@ -488,6 +505,8 @@ export async function submitAiPerp(user:string,intent:PerpIntent,policy:Proposal
         // Network reservation can consume review time. Never send an expired quote.
         await recheck();
       }
-    });
+    },async hash=>{originalHash=hash;await report(hash);});
+    if(outcome.hash!==originalHash){journaled=false;await report(outcome.hash);}
+    return {...outcome,journaled};
   });
 }

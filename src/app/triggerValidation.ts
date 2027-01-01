@@ -38,3 +38,20 @@ export function estimateEntryLiquidation(mark: number, leverage: number, minColl
   const maintenance = Math.max(minCollateralFactor, 0.005);
   return mark * (isLong ? 1 - 1 / leverage + maintenance : 1 + 1 / leverage - maintenance);
 }
+
+/** Snapshot-only size/side check. Never a claim of guaranteed stop execution or coverage. */
+export function triggerObservation(position:{sizeInUsd:bigint|string;isLong:boolean;markPrice:bigint|string;liquidationPrice?:bigint|string|number},orders:{orderType:number;isFrozen:boolean;sizeRaw:string;trigger:number}[]|null,type:5|6){
+  if(orders===null)return "UNKNOWN";
+  const list=orders.filter(o=>o.orderType===type);
+  if(!list.length)return "NOT LISTED";
+  if(list.length!==1)return "MULTIPLE · REVIEW";
+  const o=list[0];
+  if(o.isFrozen)return "FROZEN";
+  try{
+    if(!/^\d+$/.test(o.sizeRaw)||BigInt(position.sizeInUsd)<=BigInt(0)||BigInt(o.sizeRaw)<=BigInt(0))return "UNKNOWN";
+    const mark=Number(position.markPrice)/1e30,liq=position.liquidationPrice===undefined?undefined:Number(position.liquidationPrice)/1e30;
+    validateTriggers(position.isLong,mark,liq,type===6?o.trigger:0,type===5?o.trigger:0);
+    const size=BigInt(o.sizeRaw),current=BigInt(position.sizeInUsd);
+    return size===current?"FULL-SIZE REQUEST LISTED":size<current?"PARTIAL-SIZE REQUEST":"OVERSIZED · REVIEW";
+  }catch{return "TRIGGER NEEDS REVIEW";}
+}

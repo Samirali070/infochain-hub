@@ -35,7 +35,7 @@ test("worker claims once, reports policy transitions, does not retry uncertain s
    if(init.method==="PATCH"){const k=q.event_key.slice(3);outbox.set(k,{...outbox.get(k),...JSON.parse(init.body)});return [];}
    return [...outbox.values()];
  };
- const bot=async(method,body)=>{calls.push(body.text);if(calls.length===1)throw Error("timeout");return {};};
+ const bot=async(method,body)=>{if(method==="getUpdates")return [];calls.push(body.text);if(calls.length===1)throw Error("timeout");return {};};
  const first=await scanTelegram(wallet,db,bot,site,()=>now,async()=>true);
  assert.equal(first.unconfirmed,1);assert.equal(first.sent,2);assert.equal(calls.length,3);assert.match(calls[0],/STOPPED/);
  assert.ok([...outbox.values()].some(e=>e.status==="unconfirmed"));
@@ -58,4 +58,30 @@ test("partial alerts retain identical key after final close, daily digest labels
   const b=paperNotifications([{...run,state:{...run.state,position:null,trades:[{entryAt:now-100000,exitBar:now,netPnl:5,reason:"TARGET",partial:p}]}}],link,now,site);
   assert.equal(a[1].key,b[1].key);assert.match(b[2].text,/includes partial/);
   assert.equal(paperNotifications([run],{...link,daily:false,linked_at:now-1000},now,site).length,0);
+});
+test("RADAR only accepts fresh private linked commands and preserves unclaimed command backlog",async()=>{
+ const {linkedCommands}=await import("../src/app/telegramWorker.ts");
+ const update=(id,text,chat=123,date=now/1000)=>({update_id:id,message:{text,chat:{type:"private",id:chat},from:{id:chat,is_bot:false},date}});
+ const updates=[update(1,"/portfolio"),update(2,"/agents"),update(3,"/help"),update(4,"/kill"),update(5,"/status",456),update(6,"/status",123,now/1000-1000)];
+ assert.deepEqual(linkedCommands(updates,link,now).map(x=>x.command),["portfolio","agents","help"]);
+ let row={...link,daily:false,kill_alerts:false},outbox=new Map(),sent=[],acks=[];
+ const db=async(table,q,init={})=>{
+   if(table==="infochain_telegram_links"){
+     if(q.revision!==undefined&&q.revision!=="eq."+row.revision)return [];
+     if(init.method==="PATCH")row={...row,...JSON.parse(init.body)};
+     return [structuredClone(row)];
+   }
+   if(table==="infochain_paper_runs")return [];
+   if(init.method==="POST"){const obj=JSON.parse(init.body);if(outbox.has(obj.event_key))throw Error();outbox.set(obj.event_key,obj);return [obj];}
+   if(init.method==="PATCH"){const k=q.event_key.slice(3);outbox.set(k,{...outbox.get(k),...JSON.parse(init.body)});return [];}
+   return [...outbox.values()];
+ };
+ const bot=async(method,body)=>{
+   if(method==="getUpdates"){if(body.offset!==undefined)acks.push(body.offset);return updates;}
+   assert.equal(body.chat_id,"123");sent.push(body.text);return {};
+ };
+ await scanTelegram(wallet,db,bot,site,()=>now);
+ assert.equal(acks.at(-1),3);assert.equal(sent.length,3);assert.match(sent[1],/virtual only/);
+ await scanTelegram(wallet,db,bot,site,()=>now+300000);
+ assert.equal(acks.at(-1),7);assert.equal(sent.length,4);assert.match(sent[3],/Trading, approval and kill controls stay/);
 });

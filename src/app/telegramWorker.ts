@@ -18,18 +18,44 @@ export async function matchingChat(raw:unknown,link:TelegramLink,now:number){
   }
   return null;
 }
-export function paperNotifications(runs:PaperRun[],link:TelegramLink,now:number,site:string){
-  const prefix="InfoChain · Sepolia PAPER (virtual only)\n",suffix="\nReview in InfoChain: "+site;
-  const events:{key:string;text:string}[]=[];
-  if(link.daily&&new Date(now).getUTCHours()>=8){
+function portfolioText(runs:PaperRun[],now:number){
     const valid=runs.every(r=>Number.isFinite(r.state.equity)&&Number.isFinite(r.state.realized)&&Number.isFinite(r.settings?.balance)&&Number.isSafeInteger(r.state.count)&&Number.isSafeInteger(r.state.wins)&&typeof r.name==="string");
     const sum=(f:(r:PaperRun)=>number)=>runs.reduce((a,r)=>a+f(r),0);
     const net=valid?sum(r=>r.state.equity-r.settings.balance):0,realized=sum(r=>r.state.realized),closed=sum(r=>r.state.count);
-    const text=runs.length&&valid?
+    return runs.length&&valid?
       `Daily portfolio · ${iso(now).slice(0,10)} UTC\nEquity: ${money(sum(r=>r.state.equity))} · Net: ${money(net)}\nRealized: ${money(realized)} · Open net*: ${money(net-realized)}\nClosed campaigns: ${closed} · Win rate: ${closed?(sum(r=>r.state.wins)/closed*100).toFixed(1)+"%":"—"}\n`+
       runs.map(r=>`${r.name.replace(/[\r\n\t]/g," ").slice(0,80)} · ${r.strategy.market} ${r.strategy.direction} · ${r.status}\n${money(r.state.equity-r.settings.balance)} net · ${r.state.position?"open":r.state.queuedEntry!==null?"queued":"flat"}${r.data_status!=="OK"?" · data pending/unavailable":""}`).join("\n")+
       "\n*Modeled after estimated costs; marks may be delayed.":
       "Daily portfolio · "+(runs.length?"Data unavailable.":"No retained paper runs.");
+}
+
+type Command={id:number;command:"help"|"start"|"status"|"portfolio"|"agents"};
+export function linkedCommands(raw:unknown,link:TelegramLink,now:number):Command[]{
+  if(!Array.isArray(raw)||!link.chat_id)return [];
+  const commands=new Map<number,Command>();
+  for(const u of raw.slice(0,100)){
+    const m=u?.message,id=u?.update_id;
+    if(!Number.isSafeInteger(id)||id<0||m?.chat?.type!=="private"||!Number.isSafeInteger(m.chat.id)||
+      String(m.chat.id)!==link.chat_id||m.from?.id!==m.chat.id||m.from?.is_bot!==false||
+      !Number.isSafeInteger(m.date)||m.date*1000<link.linked_at-999||m.date*1000<now-PAIR_MS||m.date*1000>now)continue;
+    const match=typeof m.text==="string"&&/^\/(help|start|status|portfolio|agents)$/.exec(m.text.trim());
+    if(match)commands.set(id,{id,command:match[1] as Command["command"]});
+  }
+  return [...commands.values()].sort((a,b)=>a.id-b.id);
+}
+function commandReply(command:Command["command"],runs:PaperRun[],link:TelegramLink,now:number,site:string){
+  const prefix="INFOCHAIN // RADAR · SEPOLIA\n",suffix="\nOpen InfoChain: "+site;
+  const help="/status — connection and alert status\n/portfolio — virtual portfolio\n/agents — paper agent overview\n/help — available commands\nTrading, approval and kill controls stay in InfoChain.";
+  if(command==="help"||command==="start")return prefix+help+suffix;
+  if(command==="portfolio")return prefix+"PAPER (virtual only)\n"+portfolioText(runs,now).replace("Daily portfolio","Portfolio snapshot")+suffix;
+  if(command==="agents")return prefix+"PAPER AGENTS (virtual only)\n"+(runs.length?runs.map(r=>r.name.replace(/[\r\n\t]/g," ").slice(0,80)+" · "+r.strategy.market+" "+r.strategy.direction+" · "+r.status+" · "+(r.state.position?"open":r.state.queuedEntry!==null?"queued":"flat")+" · data "+r.data_status).join("\n"):"No retained paper runs.")+suffix;
+  return prefix+"Connected · paper alerts only\nDaily: "+(link.daily?"ON":"OFF")+" · Exits: "+(link.trades?"ON":"OFF")+" · Policy alerts: "+(link.kill_alerts?"ON":"OFF")+"\nPolicy: "+(link.kill_alerts&&link.last_killed!==null?(link.last_killed?"STOPPED":"RESUMED")+" (last observed; not live verification)":"not reported")+"\nNo trade permissions."+suffix;
+}
+export function paperNotifications(runs:PaperRun[],link:TelegramLink,now:number,site:string){
+  const prefix="InfoChain · Sepolia PAPER (virtual only)\n",suffix="\nReview in InfoChain: "+site;
+  const events:{key:string;text:string}[]=[];
+  if(link.daily&&new Date(now).getUTCHours()>=8){
+    const text=portfolioText(runs,now);
     events.push({key:"daily:"+iso(now).slice(0,10),text:prefix+text+suffix});
   }
   if(link.trades)for(const r of runs){
@@ -102,9 +128,14 @@ export async function scanTelegram(wallet:string,db:TelegramDb,bot:Bot,site:stri
     }
   }
   const runs=await db<PaperRun[]>("infochain_paper_runs",{wallet:"eq."+wallet,limit:"4"});
-  const events=[{key:"linked:"+link.linked_at,text:"InfoChain · Telegram connected. Paper alerts only. Manage notifications in InfoChain: "+site},...paperNotifications(runs,link,now,site)];
+  // Poll linked private commands, but keep scheduled notifications available if polling fails.
+  let updates:unknown[]=[];
+  try{const raw=await bot("getUpdates",{limit:100,timeout:0,allowed_updates:["message"]});if(Array.isArray(raw))updates=raw.slice(0,100);}catch{/* Existing alerts can still be dispatched. */}
+  const commands=linkedCommands(updates,link,now);
+  const commandEvents=commands.map(c=>({key:"cmd:"+c.id,text:commandReply(c.command,runs,link,now,site)}));
+  const events=[{key:"linked:"+link.linked_at,text:"InfoChain · Telegram connected. Paper alerts only. Manage notifications in InfoChain: "+site},...commandEvents,...paperNotifications(runs,link,now,site)];
   if(link.kill_alerts&&link.kill_changed_at>0)events.unshift({key:"policy:"+link.kill_changed_at,text:"InfoChain · Sepolia policy "+(link.last_killed?"STOPPED":"RESUMED")+" (observed by monitor). GMX pending orders, positions and session keys are not verified. Review in InfoChain: "+site});
-  let sent=0,unconfirmed=0;
+  let sent=0,unconfirmed=0,commandClaims=0;
   const known=new Set<string>();
   // Query only current candidate keys; no unbounded history scan or pagination cap.
   for(let i=0;i<events.length;i+=25){
@@ -113,13 +144,16 @@ export async function scanTelegram(wallet:string,db:TelegramDb,bot:Bot,site:stri
     for(const row of rows)known.add(row.event_key);
   }
   // Bounded work. Claim once before contacting Telegram; uncertain sends are not retried.
-  for(const event of events.slice(0,330)){
+  for(const event of events.slice(0,430)){
     const key=link.linked_at+":"+event.key;
     if(known.has(key))continue;
+    if(event.key.startsWith("cmd:")&&commandClaims>=2)continue;
     const [active]=await db<TelegramLink[]>("infochain_telegram_links",{...q,revision:"eq."+link.revision});
     if(!active||active.chat_id!==link.chat_id)break;
     try{await db("infochain_telegram_outbox",{}, {method:"POST",body:JSON.stringify({wallet,event_key:key,status:"claimed"})});}
     catch{break;} // Fail closed on concurrent claim or DB failure.
+    known.add(key);
+    if(event.key.startsWith("cmd:"))commandClaims++;
     let status:"sent"|"unconfirmed"|"skipped"="unconfirmed";
     try{
       const [current]=await db<TelegramLink[]>("infochain_telegram_links",{...q,revision:"eq."+link.revision});
@@ -128,6 +162,16 @@ export async function scanTelegram(wallet:string,db:TelegramDb,bot:Bot,site:stri
     }catch{unconfirmed++;}
     await db("infochain_telegram_outbox",{wallet:"eq."+wallet,event_key:"eq."+key,status:"eq.claimed"},{method:"PATCH",body:JSON.stringify({status})});
     if(sent+unconfirmed>=5)break;
+  }
+  // Advance only through the prefix of updates already examined and durably claimed.
+  // Leave over-cap commands queued for the next scheduled check.
+  const pending=new Set(commands.filter(c=>!known.has(link.linked_at+":cmd:"+c.id)).map(c=>c.id));
+  const ids=updates.map((u:any)=>u?.update_id).filter(v=>Number.isSafeInteger(v)&&v>=0).sort((a,b)=>a-b);
+  let offset:number|undefined;
+  for(const id of ids){if(pending.has(id))break;offset=id+1;}
+  if(offset!==undefined){
+    const [active]=await db<TelegramLink[]>("infochain_telegram_links",{...q,revision:"eq."+link.revision});
+    if(active?.chat_id===link.chat_id)try{await bot("getUpdates",{offset,limit:1,timeout:0,allowed_updates:["message"]});}catch{/* Already-claimed replies won't resend. */}
   }
   return {configured:true,checked:1,sent,unconfirmed};
 }

@@ -1,6 +1,7 @@
 import {NextRequest} from "next/server";
 import {authorized,db,json,previewScheduleConfigured,sameOrigin,boundedBody,StoreError} from "../../strategies/store";
-import {parseLimits,parseBudgetAction,checkBudgetAction,type Budget} from "../../../aiBudget";
+import {parseLimits,parseBudgetAction,checkBudgetAction,reportAttemptHash,type Budget} from "../../../aiBudget";
+import {verifyChainPolicy} from "../../../chainPolicyRead";
 export const runtime="nodejs";
 const walletFor=(req:NextRequest)=>{const w=authorized(req);return w&&req.headers.get("x-infochain-wallet")?.toLowerCase()===w?w:null;};
 const load=async(wallet:string)=>(await db<Budget[]>("infochain_ai_budget",{wallet:"eq."+wallet,limit:"1",select:"revision,limits,day,spent_cents,last_attempt,signals"}))[0]??null;
@@ -41,8 +42,21 @@ export async function POST(req:NextRequest){
       },async patch=>{
         const rows=await db<Budget[]>("infochain_ai_budget",{wallet:"eq."+wallet,revision:"eq."+b.revision},{method:"PATCH",body:JSON.stringify(patch)});
         return rows.length>0;
-      });
+      },Date.now,intent=>verifyChainPolicy(wallet,intent.collateral_usdc,intent.leverage));
       return json(result);
     }catch(e){if(e instanceof StoreError)return unavailable();return json({error:e instanceof Error?e.message:"Reservation blocked."},409);}
+  }catch{return unavailable();}
+}
+
+
+export async function PATCH(req:NextRequest){
+  if(!previewScheduleConfigured())return unavailable();
+  const wallet=walletFor(req);if(!wallet||!sameOrigin(req))return json({error:"Unauthorized."},403);
+  let body:unknown;try{body=await boundedBody(req);}catch{return json({error:"Invalid transaction report."},400);}
+  try{
+    const b=await load(wallet);if(!b)return json({error:"Reservation unavailable."},409);
+    let patch;try{patch=reportAttemptHash(b,body);}catch{return json({error:"Invalid or conflicting reserved transaction report."},409);}
+    if(patch&&!(await db<Budget[]>("infochain_ai_budget",{wallet:"eq."+wallet,revision:"eq."+b.revision},{method:"PATCH",body:JSON.stringify(patch)})).length)return json({error:"Reservation changed. Refresh history."},409);
+    return json({ok:true});
   }catch{return unavailable();}
 }

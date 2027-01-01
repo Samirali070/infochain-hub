@@ -107,7 +107,7 @@ test("committed forward paper exit flows to RADAR exactly once with actual model
     if(init.method==="PATCH"){const k=q.event_key.slice(3);outbox.set(k,{...outbox.get(k),...body});return [];}
     return [...outbox.values()];
   };
-  const bot=async(method,body)=>{assert.equal(method,"sendMessage");assert.equal(body.chat_id,"123");messages.push(body.text);return {};};
+  const bot=async(method,body)=>{if(method==="getUpdates")return [];assert.equal(method,"sendMessage");assert.equal(body.chat_id,"123");messages.push(body.text);return {};};
   for(const n of [5,6,7,8]){
     const clock=()=>base+n*step+61000;
     assert.equal((await scanPaperRuns(wallet,db,async()=>raw(n),clock)).checked,1);

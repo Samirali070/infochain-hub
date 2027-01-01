@@ -2,7 +2,7 @@
 import Orders, { type OrderSnapshot } from "./Orders";
 import CloseButton from "./CloseButton";
 import { setTriggers, type Position } from "./gmx";
-import { validateTriggers } from "./triggerValidation";
+import { validateTriggers,triggerObservation } from "./triggerValidation";
 import { useEffect, useState, useRef } from "react";
 import { GmxApiSdk } from "@gmx-io/sdk/v2";
 
@@ -31,29 +31,34 @@ export default function GmxPanel({ address }: { address: string }) {
   const [orderMsg, setOrderMsg] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    let active=true;setPositions([]);setNote("Loading...");
     async function load() {
       try {
         const c = (await sdk.fetchOhlcv({ symbol: "ETH", timeframe: "1m", limit: 2 })) as unknown as { timestamp: number; close: number }[];
         const last = [...c].sort((a, b) => b.timestamp - a.timestamp)[0];
-        setPrice(last ? `$${Number(last.close).toFixed(2)}` : "-");
+        if(active)setPrice(last ? `$${Number(last.close).toFixed(2)}` : "-");
       } catch {
-        setPrice("-");
+        if(active)setPrice("-");
       }
+      if(!active)return;
       if (!address) {
         setPositions([]);
         return setNote("Connect your wallet.");
       }
       try {
-        const list = (await sdk.fetchPositionsInfo({ address })) as unknown as Pos[];
+        const raw=await sdk.fetchPositionsInfo({address});
+        if(!active)return;
+        if(raw.some(p=>p.account.toLowerCase()!==address.toLowerCase()))throw Error("Account positions unavailable.");
+        const list=raw as unknown as Pos[];
         setPositions(list);
         setNote(list.length ? "" : "No open positions.");
       } catch {
-        setNote("Could not update positions.");
+        if(active){setPositions([]);setNote("Could not update positions.");}
       }
     }
     load();
     const timer = setInterval(load, 15000);
-    return () => clearInterval(timer);
+    return () => {active=false;clearInterval(timer);};
   }, [address]);
 
   return (
@@ -197,6 +202,10 @@ export default function GmxPanel({ address }: { address: string }) {
                 OPEN SL/TP // POSITION MATCH
               </div>
 
+              <div className="flex flex-wrap gap-3 text-[10px] text-zinc-400">
+                <span>SL · {triggerObservation(p,loadedOrders===null?null:triggers,6)}</span>
+                <span>TP · {triggerObservation(p,loadedOrders===null?null:triggers,5)}</span>
+              </div>
               {loadedOrders === null ? (
                 <p className="text-amber-300">Order data unavailable.</p>
               ) : triggers.length === 0 ? (
@@ -218,7 +227,7 @@ export default function GmxPanel({ address }: { address: string }) {
                   ))}
 
                   <p className="text-amber-300 text-[9px]">
-                    May include older or frozen orders. Full position coverage is not verified.
+                    Observed requests only; execution and position protection are not guaranteed.
                   </p>
                 </>
               )}

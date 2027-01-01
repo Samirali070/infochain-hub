@@ -72,7 +72,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   const [review,setReview]=useState<Reviewed|null>(null);
   const [approved,setApproved]=useState(false);
   const [orderError,setOrderError]=useState("");
-  const [submitted,setSubmitted]=useState<{hash:string;receiptConfirmed:boolean}|null>(null);
+  const [submitted,setSubmitted]=useState<{hash:string;receiptConfirmed:boolean;journaled:boolean}|null>(null);
   const [attempted,setAttempted]=useState<string[]>([]);
   const latestPolicy=useRef(policy);
   latestPolicy.current=policy;
@@ -160,7 +160,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
     try{
       await verifySignal(s,expected,d);
       if(budgetSaved){
-        const res=await fetch("/api/ai/budget",{method:"POST",headers:{"Content-Type":"application/json","x-infochain-wallet":address},body:JSON.stringify({mode:"check",intent:d.intent,slippage:d.slippage,signalKey,signal:{strategy:s,historyLimit,close:expected.close}}),signal:AbortSignal.timeout(18000)});
+        const res=await fetch("/api/ai/budget",{method:"POST",headers:{"Content-Type":"application/json","x-infochain-wallet":address},body:JSON.stringify({mode:"check",intent:d.intent,slippage:d.slippage,signalKey,signal:{strategy:s,historyLimit,close:expected.close}}),signal:AbortSignal.timeout(30000)});
         const data=await res.json();
         if(!res.ok||data.ok!==true||data.reviewOnly!==true)throw Error(typeof data.error==="string"?data.error:"Server preflight unavailable.");
       }
@@ -188,7 +188,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         setSubmitted(sent);clearReview();
       }
     }catch(e){clearReview();setOrderError(e instanceof Error?e.message:"Wallet action failed. Check transaction history before retrying.");}
-    finally{lock.current=false;setBusy(null);}
+    finally{lock.current=false;setBusy(null);await refresh();}
   }
   return <div className="grid gap-3 lg:grid-cols-5 items-start">
     <div className={panel+" lg:col-span-2 rounded-md p-4 space-y-3"}>
@@ -242,14 +242,14 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         <button className={primary+" w-full"} disabled={!canReview||!!busy} onClick={reviewOrder}>{busy==="review"?"RECHECKING SIGNAL AND GMX…":"CHECK SIGNAL & LIVE GUARDRAILS"}</button>
         {review&&reviewMatches&&<div className="border border-cyan-800 p-3 space-y-2 text-[11px]">
           <div className="text-cyan-200 font-bold">LIVE REVIEW SNAPSHOT</div>
-          <p className={review.serverVerified?"text-emerald-300":"text-amber-300"}>{review.serverVerified?"Server signal + saved AI limits: PASS · no reservation made.":"Server preflight not run · save AI limits, then review again."}</p>
+          <p className={review.serverVerified?"text-emerald-300":"text-amber-300"}>{review.serverVerified?"Server signal + saved AI limits + on-chain policy: PASS · no reservation made.":"Server preflight not run · save AI limits, then review again."}</p>
           {[["Oracle midpoint",fmt(review.quote.mark)+" USD"],["Entry price bound",fmt(review.quote.priceUsd)+" USD"],["Est. liquidation",review.quote.liquidation===undefined?"Unavailable":fmt(review.quote.liquidation)+" USD"],["Available collateral",fmt(review.quote.balance)+" USDC"],["Initial fees",review.quote.minFee+" ETH + gas"],["Collateral approval",review.quote.allowanceReady?"Ready":"Required"]].map(([k,v])=><div key={k} className="flex justify-between gap-2"><span className="text-zinc-400">{k}</span><span className="text-white">{v}</span></div>)}
           <p className="text-zinc-400">Checked {new Date(review.quote.checkedAt).toLocaleTimeString()} · expires within 60 seconds. GMX may still cancel or fail to execute orders.</p>
         </div>}
         {executionEnabled?<><label className="flex gap-2 items-start text-[11px] text-zinc-300"><input type="checkbox" checked={approved} disabled={!canApprove||!!busy} onChange={e=>setApproved(e.target.checked)}/>I reviewed the exact testnet order. An attempt reserves your AI budget even if the wallet rejects it.</label>
           <button className={primary+" w-full"} disabled={!canApprove||!approved||!!busy} onClick={execute}>{busy==="approve"||busy==="submit"?"WALLET ACTION…":review?.quote.allowanceReady?"APPROVE ORDER IN METAMASK":"APPROVE EXACT COLLATERAL IN METAMASK"}</button></>:<p className="text-[11px] text-amber-300">Review only: wallet execution pilot is disabled. No transaction will be sent.</p>}
         {orderError&&<p role="alert" className="text-[11px] text-red-300 break-words">{orderError}</p>}
-        {submitted&&<div role="status" className="border border-cyan-800 bg-cyan-950/25 p-3 text-[11px] text-cyan-100">{submitted.receiptConfirmed?"Order transaction confirmed; keeper execution not verified.":"Submitted; receipt not verified. Check before retrying."}<a href={`https://sepolia.arbiscan.io/tx/${submitted.hash}`} target="_blank" rel="noreferrer" className="block underline mt-2">View transaction ↗</a></div>}
+        {submitted&&<div role="status" className="border border-cyan-800 bg-cyan-950/25 p-3 text-[11px] text-cyan-100">{submitted.receiptConfirmed?"Order transaction confirmed; keeper execution not verified.":"Submitted; receipt not verified. Check before retrying."}<a href={`https://sepolia.arbiscan.io/tx/${submitted.hash}`} target="_blank" rel="noreferrer" className="block underline mt-2">View transaction ↗</a>{!submitted.journaled&&<p className="text-amber-300">Hash not saved to attempt history. Keep this link; do not retry.</p>}</div>}
         <p className="text-[10px] text-zinc-400">Manual order review only. The saved-strategy monitor records signals but never executes orders. Historical matches are not backtest returns; a current match alone does not establish a safe or profitable trade.</p>
       </div>
     </div>

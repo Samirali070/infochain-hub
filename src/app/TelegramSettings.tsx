@@ -28,7 +28,7 @@ export default function TelegramSettings({address}:{address:string}){
   return <section className="border border-zinc-800 bg-[#0c0f13] text-[10px]">
     <button className="w-full flex items-center justify-between p-3 font-bold tracking-wider text-zinc-200" aria-expanded={open} onClick={()=>setOpen(!open)}><span>TELEGRAM</span><span className="text-cyan-300">{status?.linked?"CONNECTED":open?"−":"+"}</span></button>
     {open&&<div className="px-3 pb-3 space-y-3">
-      <p className="text-zinc-400">Private paper and policy alerts. Trading stays in InfoChain.</p>
+      <p className="text-zinc-400">Private paper and policy alerts. RADAR: /help, /status, /portfolio, /agents (up to 5 min). Trading stays in InfoChain.</p>
       {login&&<button disabled={busy} onClick={()=>action({action:"login"})} className="border border-zinc-700 p-2">LOG IN</button>}
       {status&&!status.username&&<p className="text-amber-300">Bot setup pending.</p>}
       {status?.username&&!status.linked&&<><button disabled={busy} onClick={()=>action({action:"pair"})} className="border border-cyan-800 text-cyan-200 px-3 py-2">{status.pending?"NEW LINK":"CONNECT TELEGRAM"}</button>{link&&<a href={link} target="_blank" rel="noopener noreferrer" className="block text-cyan-300 underline">Open bot and press Start (valid 15 min)</a>}{status.pending&&<p className="text-zinc-400">Waiting for background pairing (up to 5 min when configured).</p>}</>}

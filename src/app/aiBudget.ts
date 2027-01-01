@@ -5,7 +5,8 @@ import {frameMs,assessStrategy,closedCandles,fetchStrategyCandles,higherCandles,
 import {SCAN_LIMITS,type ScanLimit} from "./marketScanner.ts";
 
 export type SavedLimits=Pick<ProposalPolicy,"maxTrade"|"dailyCap"|"maxLeverage"|"maxSlippage"|"mandatoryStopLoss"|"stopped"> & {gmxEnabled:boolean};
-export type Budget={revision:number;limits:SavedLimits;day:string;spent_cents:number;last_attempt:number;signals:{key:string;at:number}[]};
+export type Attempt={key:string;at:number;intent?:Extract<TradingIntent,{action:"OPEN_PERP"}>;slippage?:number;hashes?:string[]};
+export type Budget={revision:number;limits:SavedLimits;day:string;spent_cents:number;last_attempt:number;signals:Attempt[]};
 export function parseLimits(raw:unknown):SavedLimits {
   if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid limits.");
   const r=raw as Record<string,unknown>;
@@ -36,7 +37,7 @@ export function reserveBudget(b:Budget,raw:unknown,slippage:unknown,key:unknown,
   if(now-b.last_attempt<120000)throw Error("Recent attempt. Check history before retrying.");
   const signals=b.signals.filter(s=>now-s.at<172800000);
   if(signals.some(s=>s.key===key)||signals.length>=1440)throw Error("Signal already attempted or reservation limit reached.");
-  return {day,spent_cents:spent+amount,last_attempt:now,signals:[...signals,{key:key as string,at:now}],revision:b.revision+1};
+  return {day,spent_cents:spent+amount,last_attempt:now,signals:[...signals,{key:key as string,at:now,intent,slippage:slippage as number,hashes:[]}],revision:b.revision+1};
 }
 
 /** Re-evaluate the exact reviewed rules and bar using independent server-fetched data.
@@ -73,14 +74,29 @@ export function parseBudgetAction(raw:unknown) {
 export async function checkBudgetAction(
   budget:Budget,action:ReturnType<typeof parseBudgetAction>,executionEnabled:boolean,
   fetchCandles:Parameters<typeof verifyReservationSignal>[2],
-  commit:(patch:ReturnType<typeof reserveBudget>)=>Promise<boolean>,clock=Date.now
+  commit:(patch:ReturnType<typeof reserveBudget>)=>Promise<boolean>,clock=Date.now,
+  verifyPolicy:(intent:Extract<TradingIntent,{action:"OPEN_PERP"}>)=>Promise<void>
 ) {
   if(action.mode==="reserve"&&!executionEnabled)throw Error("AI execution pilot disabled.");
   const {intent,slippage,signalKey,signal}=action;
   reserveBudget(budget,intent,slippage,signalKey,clock());
   await verifyReservationSignal(signal,signalKey,fetchCandles,clock);
+  await verifyPolicy(validateAiIntent(intent,"perp") as Extract<TradingIntent,{action:"OPEN_PERP"}>);
   const patch=reserveBudget(budget,intent,slippage,signalKey,clock());
   if(action.mode==="check")return {ok:true,reviewOnly:true} as const;
   if(!await commit(patch))throw Error("Concurrent reservation. Review history.");
   return {ok:true} as const;
+}
+
+
+/** Reported hashes are untrusted wallet-client evidence, never verified receipts or fills. */
+export function reportAttemptHash(b:Budget,raw:unknown,now=Date.now()){
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid transaction report.");
+  const r=raw as Record<string,unknown>;
+  if(Object.keys(r).length!==2||typeof r.signalKey!=="string"||typeof r.hash!=="string"||!/^0x[0-9a-f]{64}$/i.test(r.hash))throw Error("Invalid transaction report.");
+  const hash=r.hash.toLowerCase(),attempt=b.signals.find(a=>a.key===r.signalKey);
+  if(!attempt||!attempt.intent||now-attempt.at>=172800000||attempt.at>now)throw Error("Reservation unavailable.");
+  if(attempt.hashes?.includes(hash))return null;
+  if((attempt.hashes?.length??0)>=2||b.signals.some(a=>a.hashes?.includes(hash)))throw Error("Conflicting transaction report.");
+  return {revision:b.revision+1,signals:b.signals.map(a=>a.key===attempt.key?{...a,hashes:[...(a.hashes??[]),hash]}:a)};
 }
