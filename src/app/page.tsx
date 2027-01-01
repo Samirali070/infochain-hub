@@ -1,4 +1,5 @@
 import Link from "next/link";
+import AgentNetwork from "./AgentNetwork";
 
 const steps = [
   { title: "Trade manually", description: "Select a market, set your size and review the order in your wallet.", href: "/app", link: "Open terminal" },
@@ -16,6 +17,7 @@ export default function Home() {
           <div className="ic-landing-links">
             <Link href="/app" prefetch={false}>Trade</Link>
             <Link href="/app?tab=ai" prefetch={false}>AI Studio</Link>
+            <a href="#infrastructure">Infrastructure</a>
             <a href="#guide">Guide</a>
           </div>
           <Link prefetch={false} href="/app" className="ic-action ic-action-small">Launch app <span aria-hidden="true" className="ic-arrow"/></Link>
@@ -26,11 +28,33 @@ export default function Home() {
         <section className="ic-hero">
           <div className="ic-hero-inner">
             <div className="ic-network"><span aria-hidden="true"/> Arbitrum Sepolia · Testnet beta</div>
-            <h1>Trade on<br/>your own <span>terms.</span></h1>
-            <p>One terminal for onchain trading, AI strategy research and paper trading. Your rules. Your wallet.</p>
+            <h1>Your strategy.<br/><span>In motion.</span></h1>
+            <p>Build, test and trade your own strategies. AI research and onchain markets, in one terminal.</p>
             <div className="ic-hero-actions">
               <Link prefetch={false} href="/app" className="ic-action">Launch app <span aria-hidden="true" className="ic-arrow"/></Link>
               <a href="#guide" className="ic-action ic-action-secondary"><span aria-hidden="true" className="ic-play"/> Watch walkthrough</a>
+            </div>
+          </div>
+          <div className="ic-agent-field">
+            <AgentNetwork />
+            <p className="sr-only">Conceptual illustration of the research, monitor and paper trading agents connected to InfoChain.</p>
+          </div>
+        </section>
+
+        <section className="ic-infrastructure" id="infrastructure" aria-labelledby="infrastructure-title">
+          <h2 id="infrastructure-title">Built with</h2>
+          <div className="ic-stack">
+            <div className="ic-stack-provider">
+              <div className="ic-provider-name"><i className="ic-vercel-mark" aria-hidden="true"/>Vercel</div>
+              <span>App hosting</span>
+            </div>
+            <div className="ic-stack-provider">
+              <div className="ic-provider-name ic-gemini"><i className="ic-gemini-mark" aria-hidden="true"/>Gemini</div>
+              <span>AI strategy research</span>
+            </div>
+            <div className="ic-stack-provider">
+              <div className="ic-provider-name ic-gmx">GMX</div>
+              <span>Market data &amp; testnet orders</span>
             </div>
           </div>
         </section>
