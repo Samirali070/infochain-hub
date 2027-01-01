@@ -1,9 +1,10 @@
 "use client";
+import AgentPlanPanel from "./AgentPlanPanel";
 import {useCallback,useEffect,useRef,useState} from "react";
 import type {SavedStrategy,SignalEvent,StrategyDraft} from "./savedStrategy";
 const btn="border border-zinc-700 px-3 py-2 text-[10px] font-bold tracking-wider hover:border-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed";
 type Snapshot={configured:boolean;monitorEnabled:boolean;backgroundScheduled?:boolean;strategies?:SavedStrategy[];events?:SignalEvent[]};
-export default function SavedStrategies({enabled,busy,draft,onLoad,onReview}:{enabled:boolean;busy:boolean;draft:Omit<StrategyDraft,"name">|null;onLoad:(row:SavedStrategy)=>void;onReview:(row:SavedStrategy)=>void}){
+export default function SavedStrategies({address,enabled,busy,draft,onLoad,onReview}:{address:string;enabled:boolean;busy:boolean;draft:Omit<StrategyDraft,"name">|null;onLoad:(row:SavedStrategy)=>void;onReview:(row:SavedStrategy)=>void}){
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
   const [name,setName]=useState("");
   const [error,setError]=useState("");
@@ -57,8 +58,9 @@ export default function SavedStrategies({enabled,busy,draft,onLoad,onReview}:{en
         {row.enabled&&<p className="text-[10px] text-zinc-500">Next eligible check {new Date(row.next_check_at).toLocaleString()}</p>}
         <div className="flex flex-wrap gap-1"><button className={btn} disabled={disabled} onClick={()=>onLoad(row)}>LOAD</button><button className={btn} disabled={disabled||(!row.enabled&&!snapshot.monitorEnabled)} onClick={()=>act("/api/strategies","PATCH",{id:row.id,enabled:!row.enabled})}>{row.enabled?"PAUSE":"ENABLE"}</button><button className={btn+" text-red-300"} disabled={disabled||row.enabled} onClick={()=>{if(window.confirm("Delete this paused strategy and its signal history?"))void act("/api/strategies","DELETE",{id:row.id});}}>DELETE</button></div>
       </div>)}
+      <AgentPlanPanel address={address} rows={rows} onReview={onReview}/>
       <div className="flex justify-between items-center gap-2"><h3 className="text-xs font-bold">Signal inbox</h3><button className={btn} disabled={disabled||!snapshot.monitorEnabled||!rows.some(r=>r.enabled)} onClick={()=>act("/api/strategies/monitor","POST")}>CHECK NOW</button></div>
-      <p className="text-[10px] text-zinc-400">{snapshot.backgroundScheduled?"Preview checks scheduled every 5 min, even when this page is closed. Last checked shows actual evaluations. CHECK NOW is a manual fallback.":snapshot.monitorEnabled?"Monitor endpoint enabled. Automatic scheduling is not verified.":"Monitor endpoint disabled."} Signals only; no trades or external notifications.</p>
+      <p className="text-[10px] text-zinc-400">{snapshot.backgroundScheduled?"Preview checks scheduled every 5 min, even when this page is closed. Last checked shows actual evaluations. CHECK NOW is a manual fallback.":snapshot.monitorEnabled?"Monitor endpoint enabled. Automatic scheduling is not verified.":"Monitor endpoint disabled."} Signal monitor never sends orders.</p>
       {!events.length?<p className="text-[11px] text-zinc-500">No recorded signals yet.</p>:<div className="max-h-64 overflow-auto space-y-1">
         {events.map(event=><div key={event.id} className="border border-emerald-900/70 p-2 text-[10px] space-y-1"><div className="flex justify-between gap-2"><span className="text-emerald-300 font-bold">MATCH · {rows.find(r=>r.id===event.strategy_id)?.name??"Saved strategy"}</span><span>{event.close_price.toLocaleString("en-US")} USD</span></div><div className="text-zinc-400">Candle open {new Date(event.candle_open).toLocaleString()}</div>{rows.some(r=>r.id===event.strategy_id)&&<button className={btn} disabled={disabled} onClick={()=>{const row=rows.find(r=>r.id===event.strategy_id);if(row)onReview(row);}}>RECHECK FOR REVIEW</button>}</div>)}
       </div>}

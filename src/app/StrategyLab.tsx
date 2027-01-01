@@ -211,7 +211,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         {!policy.mandatoryStopLoss&&<label className="flex items-center gap-2 text-[10px] text-zinc-400"><input type="checkbox" checked={noStop} disabled={!!busy} onChange={e=>{setNoStop(e.target.checked);clearReview();}}/> Explicitly omit stop loss</label>}
         <p className="text-[10px] text-zinc-400">Caps: {policy.maxTrade} USDC · {policy.maxLeverage}x · {policy.maxSlippage}% slippage. Blank slippage uses the configured cap.</p>
       </div>
-      <SavedStrategies key={address} enabled={enabled} busy={!!busy} draft={strategy&&proposal?{prompt,proposal,history_limit:historyLimit,settings:{...fields,noStop}}:null} onLoad={row=>void loadSaved(row)} onReview={row=>void loadSaved(row,true)}/>
+      <SavedStrategies key={address} address={address} enabled={enabled} busy={!!busy} draft={strategy&&proposal?{prompt,proposal,history_limit:historyLimit,settings:{...fields,noStop}}:null} onLoad={row=>void loadSaved(row)} onReview={row=>void loadSaved(row,true)}/>
     </div>
     <div className="lg:col-span-3 space-y-3">
       <div className={panel+" p-4 space-y-3"}>

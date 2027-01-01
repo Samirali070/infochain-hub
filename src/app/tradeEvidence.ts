@@ -2,7 +2,7 @@ import type {Attempt} from "./aiBudget.ts";
 const address=/^0x[0-9a-f]{40}$/i,hash=/^0x[0-9a-f]{64}$/i;
 const eventNames=["OrderCreated","OrderExecuted","OrderCancelled","OrderUpdated","OrderFrozen"] as const;
 type EventName=typeof eventNames[number];
-export type Trade={id:string;account:string;marketAddress?:string;isLong?:boolean;orderType:number;eventName:EventName;sizeDeltaUsd?:bigint;pnlUsd?:bigint;timestamp:number;transactionHash:string;orderKey:string;initialCollateralTokenAddress:string};
+export type Trade={id:string;account:string;marketAddress?:string;isLong?:boolean;orderType:number;eventName:EventName;sizeDeltaUsd?:bigint;pnlUsd?:bigint;basePnlUsd?:bigint;collateralTotalCostAmount?:bigint;timestamp:number;transactionHash:string;orderKey:string;initialCollateralTokenAddress:string};
 function int(raw:unknown):bigint|undefined{
   if(typeof raw==="bigint")return raw;
   if(typeof raw==="string"&&/^-?[0-9]{1,100}$/.test(raw))return BigInt(raw);
@@ -26,7 +26,7 @@ export function parseTradeHistory(raw:unknown,wallet:string):Trade[]{
     const row:Trade={id:item.id,account:item.account.toLowerCase(),marketAddress:item.marketAddress?.toLowerCase(),isLong:item.isLong,
       orderType:item.orderType,eventName:item.eventName,transactionHash:item.transactionHash.toLowerCase(),orderKey:item.orderKey.toLowerCase(),
       initialCollateralTokenAddress:item.initialCollateralTokenAddress.toLowerCase(),timestamp:item.timestamp<1e12?item.timestamp*1000:item.timestamp,
-      sizeDeltaUsd:int(item.sizeDeltaUsd),pnlUsd:int(item.pnlUsd)};
+      sizeDeltaUsd:int(item.sizeDeltaUsd),pnlUsd:int(item.pnlUsd),basePnlUsd:int(item.basePnlUsd),collateralTotalCostAmount:int(item.collateralTotalCostAmount)};
     const prev=byId.get(row.id);
     if(prev&&Object.keys(row).some(k=>row[k as keyof Trade]!==prev[k as keyof Trade]))throw Error("Conflicting GMX event data.");
     byId.set(row.id,row);
@@ -55,4 +55,15 @@ export function reconcileAttempt(attempt:Attempt,rows:Trade[],market:string,coll
   const executed=events.filter(t=>t.eventName==="OrderExecuted"),cancelled=events.filter(t=>t.eventName==="OrderCancelled");
   if(executed.some(t=>t.timestamp<createdTime||t.sizeDeltaUsd!==expectedSize)||cancelled.some(t=>t.timestamp<createdTime)||executed.length>1||cancelled.length>1||(executed.length&&cancelled.length))return {status:"CONFLICTING GMX EVENTS",orderKey};
   return {status:executed.length?"GMX ENTRY EXECUTED":cancelled.length?"GMX ENTRY CANCELLED":events[0]?.eventName==="OrderFrozen"?"GMX ENTRY FROZEN":"GMX ENTRY CREATED · FILL UNVERIFIED",orderKey};
+}
+
+/** Recent executed actions only. Native collateral cost is not necessarily a fee-adjusted USD PnL. */
+export function recentPerformance(rows:Trade[],collateral:string){
+  const fills=rows.filter(t=>t.eventName==="OrderExecuted"&&[2,3,4,5,6,7,8].includes(t.orderType));
+  const exits=fills.filter(isExecutedExit);
+  const unique=new Set(fills.map(t=>t.orderKey)).size===fills.length;
+  const sum=(rs:Trade[],get:(t:Trade)=>bigint|undefined)=>rs.some(t=>get(t)===undefined)?null:rs.reduce((total,t)=>total+get(t)!,BigInt(0));
+  const costs=unique&&fills.every(t=>t.initialCollateralTokenAddress.toLowerCase()===collateral.toLowerCase()&&t.collateralTotalCostAmount!==undefined&&t.collateralTotalCostAmount>=BigInt(0))?sum(fills,t=>t.collateralTotalCostAmount):null;
+  const pnl=unique?recentExitPnl(rows):null;
+  return {fills:fills.length,exits:exits.length,pnl,base:unique?sum(exits,t=>t.basePnlUsd):null,costs,positive:pnl===null?null:exits.filter(t=>t.pnlUsd!>BigInt(0)).length};
 }

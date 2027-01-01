@@ -2,14 +2,15 @@
 import { useEffect, useState, useRef } from "react";
 import { Contract, JsonRpcProvider, formatEther } from "ethers";
 import {ensureWalletLogin} from "./walletAccess";
-import {parseTradeHistory,recentExitPnl} from "./tradeEvidence";
+import {parseTradeHistory,recentPerformance} from "./tradeEvidence";
+import PaperPortfolio from "./PaperPortfolio";
 import { sdk } from "./gmx";
 
 type Log = { id: number; address: string; action: string; created_at: string };
 const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 
 export default function Portfolio({ address }: { address: string }) {
-  const [d, setD] = useState<{ open: number; done: number | null; eth: number; usdc: number } | null>(null);
+  const [d, setD] = useState<{ open: number; done: number | null; base:number|null; costs:number|null; fills:number; exits:number; positive:number|null; eth: number; usdc: number } | null>(null);
   const [me, setMe] = useState<{ owner: boolean; logs: Log[]; available?:boolean } | null>(null);
   const loginLock=useRef(false);
   const [msg, setMsg] = useState("");
@@ -28,11 +29,11 @@ export default function Portfolio({ address }: { address: string }) {
       const usdc=tokens.find(t=>t.symbol==="USDC.SG");
       if(!usdc||positions.some(p=>p.account.toLowerCase()!==address.toLowerCase()||typeof p.pnlAfterFees!=="bigint"))throw Error("Account data unavailable.");
       const bal = await new Contract(usdc.address, ["function balanceOf(address) view returns (uint256)"], rpc).balanceOf(address);
-      const pnl=recentExitPnl(parseTradeHistory(trades,address));
+      const p=recentPerformance(parseTradeHistory(trades,address),usdc.address);
       if(live)setMsg("");
       if (live) setD({
         open: (positions as unknown as { pnlAfterFees: bigint }[]).reduce((a, p) => a + Number(p.pnlAfterFees) / 1e30, 0),
-        done: pnl===null?null:Number(pnl)/1e30,
+        done: p.pnl===null?null:Number(p.pnl)/1e30,base:p.base===null?null:Number(p.base)/1e30,costs:p.costs===null?null:Number(p.costs)/10**usdc.decimals,fills:p.fills,exits:p.exits,positive:p.positive,
         eth: Number(formatEther(eth)), usdc: Number(bal) / 10 ** usdc.decimals,
       });
     }
@@ -61,7 +62,11 @@ export default function Portfolio({ address }: { address: string }) {
       {rows.map(([k, v]) => (
         <div key={k} className="flex justify-between"><span className="text-zinc-500">{k}</span><span className="font-bold text-white">{v}</span></div>
       ))}
-      {d&&<p className="text-zinc-500">Exit PnL: GMX-reported, not fee-adjusted net or all-time PnL.</p>}
+      {d&&<details className="border-t border-zinc-800 pt-2 space-y-1"><summary className="cursor-pointer text-cyan-200">Recent execution metrics</summary>
+        {[["Executed position actions",String(d.fills)],["Exit actions",String(d.exits)],["Positive exit actions",d.positive===null?"Unavailable":String(d.positive)],["Reported base exit PnL",d.base===null?"Unavailable":money(d.base)],["Reported position costs (USDC.SG)",d.costs===null?"Unavailable":d.costs.toFixed(4)]].map(([label,value])=><div key={label} className="flex justify-between gap-2"><span className="text-zinc-400">{label}</span><span>{value}</span></div>)}
+        <p className="text-zinc-500">Latest 50 events; reductions are not complete trades. Reported costs exclude wallet gas and cannot establish complete net USD PnL. Use lifecycle check in AI Studio for receipt evidence.</p>
+      </details>}
+      <PaperPortfolio key={address} address={address}/>
       {!me && <button onClick={login} className="w-full border border-zinc-700 py-2 font-bold text-zinc-200">LOG IN WITH WALLET</button>}
       {me && (
         <div className="border-t border-zinc-800 pt-2 space-y-1">

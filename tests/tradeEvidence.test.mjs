@@ -22,3 +22,12 @@ test("exit PnL excludes entry, cancellation and foreign wallet; missing exit val
  assert.equal(recentExitPnl(parseTradeHistory([{...exit,pnlUsd:undefined}],wallet)),null);
  assert.throws(()=>parseTradeHistory([exit,{...exit,pnlUsd:20n}],wallet),/Conflicting/);
 });
+test("recent performance keeps provider costs in native collateral and missing values unknown",async()=>{
+ const {recentPerformance}=await import("../src/app/tradeEvidence.ts");
+ const e={...seed,id:"e",eventName:"OrderExecuted",collateralTotalCostAmount:2n};
+ const x={...e,id:"x",orderKey:"0x"+"7".repeat(64),orderType:4,pnlUsd:9n,basePnlUsd:10n,collateralTotalCostAmount:1n};
+ const r=recentPerformance(parseTradeHistory([e,x],wallet),collateral);
+ assert.deepEqual(r,{fills:2,exits:1,pnl:9n,base:10n,costs:3n,positive:1});
+ assert.equal(recentPerformance(parseTradeHistory([e,{...x,collateralTotalCostAmount:undefined}],wallet),collateral).costs,null);
+ assert.equal(recentPerformance(parseTradeHistory([e,x],wallet),"0x"+"8".repeat(40)).costs,null);
+});
