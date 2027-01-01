@@ -1,0 +1,19 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:07.000
+Launch app to open Trade. No real funds are used in this demonstration.
+
+00:00:07.000 --> 00:00:16.000
+Connect your wallet, switch to Arbitrum Sepolia and use test tokens only.
+
+00:00:16.000 --> 00:00:27.000
+Choose a market, long or short, market or limit. Enter margin, leverage and applicable price levels.
+
+00:00:27.000 --> 00:00:38.000
+Review size, fees, liquidation estimate and guardrails. Confirm only the intended testnet transaction in your wallet.
+
+00:00:38.000 --> 00:00:48.000
+Check Positions, Open Orders and Trade History. Verify execution and stop coverage; manage positions in the terminal.
+
+00:00:48.000 --> 00:00:59.000
+Compile and evaluate rules, then save them. Optional Paper Trading uses virtual funds. Preview owner pilot only; no automatic wallet orders.

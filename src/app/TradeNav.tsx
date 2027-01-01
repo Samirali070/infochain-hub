@@ -13,7 +13,7 @@ export default function TradeNav({active,onChange}:{active:string;onChange:(tab:
   },[open]);
   const selected=active==="hub"||active==="paper";
   return <div ref={root} className="relative shrink-0" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false);}} onKeyDown={e=>{if(e.key==="Escape"&&open){e.preventDefault();setOpen(false);toggle.current?.focus();}}}>
-    <button ref={toggle} type="button" aria-expanded={open} aria-controls={id} onClick={()=>setOpen(v=>!v)} className={`flex items-center gap-2 px-3 py-2 text-[11px] tracking-wide border-b-2 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-cyan-400 ${selected?"text-cyan-200 border-cyan-400":"text-zinc-400 border-transparent hover:text-white"}`}>
+    <button ref={toggle} type="button" aria-expanded={open} aria-controls={id} onClick={()=>setOpen(v=>!v)} className={`terminal-nav-item flex items-center gap-2 ${selected?"is-active":""}`}>
       {active==="paper"?"PAPER TRADING":"TRADE"}<span aria-hidden className={`w-1.5 h-1.5 border-r border-b border-current transition-transform motion-reduce:transition-none ${open?"rotate-[225deg]":"rotate-45 -translate-y-0.5"}`}/>
     </button>
     <div id={id} hidden={!open} className="trade-nav-popover absolute left-0 top-full mt-2 z-50 w-48 rounded-lg border border-zinc-700/80 bg-[#10141b] p-1.5 shadow-xl shadow-black/50">

@@ -76,9 +76,9 @@ export default function AiWorkspace({ agentName, initialPrompt, address, chainId
     {error&&<p role="alert" className="text-[11px] text-red-300">{error}</p>}
     {enabled&&<div className="flex flex-wrap items-center gap-3 text-[11px] border-b border-zinc-800 pb-2"><span className="text-zinc-300">AI limits · {budget? "Saved to preview":"Not saved"}</span>{budget&&<span className="text-zinc-400">Reserved today: ${((budget.day===dayKey(Date.now())?budget.spent_cents:0)/100).toFixed(2)} / ${budget.limits.dailyCap}</span>}<button disabled={!budgetReady||budgetBusy} onClick={saveLimits} className="border border-cyan-800 text-cyan-200 px-2 py-1 disabled:opacity-40">{budgetBusy?"SAVING…":"SAVE CURRENT LIMITS"}</button><button onClick={refresh} className="border border-zinc-700 px-2 py-1">REFRESH</button>{budgetError&&<span role="alert" className="text-amber-300">{budgetError}</span>}</div>}
     {enabled&&budgetReady&&budget&&<AttemptHistory key={address} address={address} attempts={budget.signals}/>}
-    {enabled&&<><LifecycleAudit key={address} address={address}/><div className="border border-zinc-800 bg-[#0c0f13] p-3"><AgentPerformancePanel key={"ledger-"+address} address={address}/></div></>}
     <StrategyLab key={address} initialPrompt={hasIndicatorRules(initialPrompt)?initialPrompt:undefined} agentName={agentName} address={address} policy={combinedPolicy(policy,budget)}
       enabled={enabled} budgetSaved={budgetReady&&!!budget&&!budgetBusy} executionEnabled={enabled&&availability?.executionEnabled===true&&budgetReady&&!!budget&&!budgetBusy} loginRequired={testnet&&availability?.configured===true&&!availability.authorized}
       login={login} refresh={refresh} loginBusy={busy}/>
+    {enabled&&<><LifecycleAudit key={address} address={address}/><div className="border border-zinc-800 bg-[#0c0f13] p-3"><AgentPerformancePanel key={"ledger-"+address} address={address}/></div></>}
   </section>;
 }
