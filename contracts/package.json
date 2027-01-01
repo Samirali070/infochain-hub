@@ -1,0 +1,1 @@
+{"name":"infochain-scoped-account-review","private":true,"type":"module","scripts":{"test":"node --test scoped.test.mjs"},"devDependencies":{"solc":"0.8.30","ganache":"7.9.2","ethers":"6.18.0"}}

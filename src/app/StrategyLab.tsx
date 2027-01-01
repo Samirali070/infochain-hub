@@ -55,6 +55,7 @@ async function scanStrategy(strategy:Strategy,limit:ScanLimit){
 }
 export default function StrategyLab({initialPrompt,agentName,address,policy,enabled,executionEnabled,budgetSaved,loginRequired,login,refresh,loginBusy}:{initialPrompt?:string;agentName:string;address:string;policy:ProposalPolicy;enabled:boolean;executionEnabled:boolean;budgetSaved:boolean;loginRequired:boolean;login:()=>Promise<void>;refresh:()=>Promise<void>;loginBusy:boolean}){
   const [prompt,setPrompt]=useState(initialPrompt?.trim() ? initialPrompt : examples[0].prompt);
+  const [savedId,setSavedId]=useState<string|undefined>();
   const [manual,setManual]=useState(false);
   const [manualText,setManualText]=useState("");
   const [proposal,setProposal]=useState<StrategyProposal|null>(null);
@@ -77,15 +78,15 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   const latestPolicy=useRef(policy);
   latestPolicy.current=policy;
   function clearReview(){setReview(null);setApproved(false);setOrderError("");}
-  function changeHistoryLimit(value:ScanLimit){if(lock.current||!SCAN_LIMITS.includes(value))return;clearReview();setHistoryLimit(value);setResult(null);setSnapshotAt(null);}
-  function editField(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));clearReview();}
+  function changeHistoryLimit(value:ScanLimit){if(lock.current||!SCAN_LIMITS.includes(value))return;clearReview();setSavedId(undefined);setHistoryLimit(value);setResult(null);setSnapshotAt(null);}
+  function editField(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));setSavedId(undefined);clearReview();}
 
   async function loadSaved(row:SavedStrategy,scan=false){
     if(lock.current||!enabled)return;
     try{
       const parsed=parseStrategyProposal(row.proposal);
       if(!parsed.strategy||!SCAN_LIMITS.includes(row.history_limit))throw new Error("Invalid saved strategy.");
-      clearReview();setError("");setManual(false);setPrompt(row.prompt);setProposal(parsed);setResult(null);setSnapshotAt(null);
+      clearReview();setSavedId(row.id);setError("");setManual(false);setPrompt(row.prompt);setProposal(parsed);setResult(null);setSnapshotAt(null);
       setHistoryLimit(row.history_limit);
       const {noStop,...draftFields}=row.settings;
       setFields(draftFields);setNoStop(noStop);
@@ -97,7 +98,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
       }
     }catch{setError("Saved strategy could not be loaded.");}
   }
-  function edit(value:string){clearReview();setPrompt(value);setProposal(null);setResult(null);setSnapshotAt(null);setError("");}
+  function edit(value:string){setSavedId(undefined);clearReview();setPrompt(value);setProposal(null);setResult(null);setSnapshotAt(null);setError("");}
   function toggleManual(){
     if(lock.current)return;
     if(!manual)setManualText(JSON.stringify(proposal?.strategy??{market:"BTC",timeframe:"1h",direction:"LONG",logic:"AND",conditions:[{indicator:"RSI",period:14,operator:"CROSS_ABOVE",threshold:30}]},null,2));
@@ -105,13 +106,13 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   }
   function applyManual(){
     if(lock.current||!enabled)return;
-    clearReview();setProposal(null);setResult(null);setSnapshotAt(null);setError("");
+    setSavedId(undefined);clearReview();setProposal(null);setResult(null);setSnapshotAt(null);setError("");
     try{const parsed=parseManualStrategy(manualText);setProposal(parsed);setPrompt(JSON.stringify(parsed.strategy));}
     catch(e){setError(e instanceof Error?e.message:"Invalid strategy JSON.");}
   }
   async function compile(){
     if(!enabled||lock.current||!prompt.trim())return;
-    lock.current=true;clearReview();setBusy("compile");setError("");setProposal(null);setResult(null);setSnapshotAt(null);
+    lock.current=true;setSavedId(undefined);clearReview();setBusy("compile");setError("");setProposal(null);setResult(null);setSnapshotAt(null);
     try{
       const r=await fetch("/api/ai/proposal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt,mode:"strategy",address}),signal:AbortSignal.timeout(25000)});
       const b=await r.json();
@@ -160,7 +161,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
     try{
       await verifySignal(s,expected,d);
       if(budgetSaved){
-        const res=await fetch("/api/ai/budget",{method:"POST",headers:{"Content-Type":"application/json","x-infochain-wallet":address},body:JSON.stringify({mode:"check",intent:d.intent,slippage:d.slippage,signalKey,signal:{strategy:s,historyLimit,close:expected.close}}),signal:AbortSignal.timeout(30000)});
+        const res=await fetch("/api/ai/budget",{method:"POST",headers:{"Content-Type":"application/json","x-infochain-wallet":address},body:JSON.stringify({mode:"check",intent:d.intent,slippage:d.slippage,signalKey,strategyId:savedId,signal:{strategy:s,historyLimit,close:expected.close}}),signal:AbortSignal.timeout(30000)});
         const data=await res.json();
         if(!res.ok||data.ok!==true||data.reviewOnly!==true)throw Error(typeof data.error==="string"?data.error:"Server preflight unavailable.");
       }
@@ -184,7 +185,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
       }else{
         await verify();
         setAttempted(prev=>[...prev,signalKey]);
-        const sent=await submitAiPerp(address,r.intent,p,r.quote,verify,signalKey,{strategy:s,historyLimit,close:r.signal.close});
+        const sent=await submitAiPerp(address,r.intent,p,r.quote,verify,signalKey,{strategy:s,historyLimit,close:r.signal.close},savedId);
         setSubmitted(sent);clearReview();
       }
     }catch(e){clearReview();setOrderError(e instanceof Error?e.message:"Wallet action failed. Check transaction history before retrying.");}
@@ -192,11 +193,11 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
   }
   return <div className="grid gap-3 lg:grid-cols-5 items-start">
     <div className={panel+" lg:col-span-2 rounded-md p-4 space-y-3"}>
-      <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Strategy instructions</h2><button className={button} aria-pressed={manual} disabled={!!busy} onClick={toggleManual}>{manual?"AI PROMPT":"ADVANCED"}</button></div><p className="text-[10px] text-zinc-400">Draft from {agentName} · edits are not saved.</p>
+      <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Strategy instructions</h2><button className={button} aria-pressed={manual} disabled={!!busy} onClick={toggleManual}>{manual?"AI PROMPT":"ADVANCED"}</button></div><p className="text-[10px] text-zinc-400">{savedId?"Saved strategy loaded · journal attribution enabled":`Draft from ${agentName} · edits are not saved`}</p>
       {!manual&&<><div className="flex flex-wrap gap-1">{examples.map(x=><button key={x.name} disabled={!!busy} onClick={()=>edit(x.prompt)} className={button}>{x.name}</button>)}</div>
       <label className="block text-[10px] text-zinc-400">SIGNAL RULES<textarea rows={4} maxLength={2000} disabled={!!busy} value={prompt} onChange={e=>edit(e.target.value)} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-[12px] leading-relaxed text-white outline-none focus:border-cyan-500"/></label>
       </>}
-      {manual&&<label className="block text-[10px] text-zinc-400">STRATEGY JSON<textarea rows={12} maxLength={4000} spellCheck={false} disabled={!!busy} value={manualText} onChange={e=>{setManualText(e.target.value);clearReview();setProposal(null);setResult(null);setSnapshotAt(null);setError("");}} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-xs text-white outline-none focus:border-cyan-500"/><span className="block mt-1">Validated rules only · no executable code or Gemini call.</span></label>}
+      {manual&&<label className="block text-[10px] text-zinc-400">STRATEGY JSON<textarea rows={12} maxLength={4000} spellCheck={false} disabled={!!busy} value={manualText} onChange={e=>{setManualText(e.target.value);setSavedId(undefined);clearReview();setProposal(null);setResult(null);setSnapshotAt(null);setError("");}} className="mt-1 w-full resize-y border border-zinc-700 bg-[#07090c] p-3 text-xs text-white outline-none focus:border-cyan-500"/><span className="block mt-1">Validated rules only · no executable code or Gemini call.</span></label>}
       <details className="text-[11px] text-zinc-400"><summary className="cursor-pointer text-cyan-200">Supported rules</summary><p className="mt-2">BTC, ETH, LINK for order review · 15m / 1h / 4h / 1d · up to 5 AND or OR rules across up to 3 timeframes (completed candles only). RSI, EMA, SMA, change %, MACD, Bollinger %B, ATR %, price levels, prior high/low breakouts and every-candle signals. Set trade parameters below.</p></details>
       {loginRequired&&<button className={button+" w-full"} disabled={loginBusy||!!busy} onClick={login}>LOG IN WITH WALLET</button>}
       <button className={primary+" w-full"} disabled={!!busy||!enabled||!(manual?manualText:prompt).trim()} onClick={manual?applyManual:compile}>{manual?"VALIDATE & APPLY RULES":busy==="compile"?"COMPILING…":"COMPILE STRATEGY"}</button>
@@ -208,7 +209,7 @@ export default function StrategyLab({initialPrompt,agentName,address,policy,enab
         <div className="grid grid-cols-2 gap-2">
           {([["amount","COLLATERAL (USDC)","Enter amount"],["leverage","LEVERAGE (x)","Enter leverage"],["stopLoss","STOP LOSS (USD)","Enter price"],["slippage","MAX SLIPPAGE (%)",String(policy.maxSlippage)]] as [keyof typeof fields,string,string][]).map(([key,title,placeholder])=><label key={key} className="text-[10px] text-zinc-400">{title}<input type="number" step="0.01" min={key==="slippage"?0:key==="leverage"?1:0.01} max={key==="slippage"?Math.min(policy.maxSlippage,5):key==="leverage"?Math.min(policy.maxLeverage,10):1000000} className={numberInput} value={fields[key]} placeholder={placeholder} disabled={!!busy||(key==="stopLoss"&&omitStop)} onChange={e=>editField(key,e.target.value)}/></label>)}
         </div>
-        {!policy.mandatoryStopLoss&&<label className="flex items-center gap-2 text-[10px] text-zinc-400"><input type="checkbox" checked={noStop} disabled={!!busy} onChange={e=>{setNoStop(e.target.checked);clearReview();}}/> Explicitly omit stop loss</label>}
+        {!policy.mandatoryStopLoss&&<label className="flex items-center gap-2 text-[10px] text-zinc-400"><input type="checkbox" checked={noStop} disabled={!!busy} onChange={e=>{setSavedId(undefined);setNoStop(e.target.checked);clearReview();}}/> Explicitly omit stop loss</label>}
         <p className="text-[10px] text-zinc-400">Caps: {policy.maxTrade} USDC · {policy.maxLeverage}x · {policy.maxSlippage}% slippage. Blank slippage uses the configured cap.</p>
       </div>
       <SavedStrategies key={address} address={address} enabled={enabled} busy={!!busy} draft={strategy&&proposal?{prompt,proposal,history_limit:historyLimit,settings:{...fields,noStop}}:null} onLoad={row=>void loadSaved(row)} onReview={row=>void loadSaved(row,true)}/>

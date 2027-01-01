@@ -3,6 +3,7 @@ import { useEffect, useState, useRef } from "react";
 import { Contract, JsonRpcProvider, formatEther } from "ethers";
 import {ensureWalletLogin} from "./walletAccess";
 import {parseTradeHistory,recentPerformance} from "./tradeEvidence";
+import AgentPerformancePanel from "./AgentPerformancePanel";
 import PaperPortfolio from "./PaperPortfolio";
 import { sdk } from "./gmx";
 
@@ -66,6 +67,7 @@ export default function Portfolio({ address }: { address: string }) {
         {[["Executed position actions",String(d.fills)],["Exit actions",String(d.exits)],["Positive exit actions",d.positive===null?"Unavailable":String(d.positive)],["Reported base exit PnL",d.base===null?"Unavailable":money(d.base)],["Reported position costs (USDC.SG)",d.costs===null?"Unavailable":d.costs.toFixed(4)]].map(([label,value])=><div key={label} className="flex justify-between gap-2"><span className="text-zinc-400">{label}</span><span>{value}</span></div>)}
         <p className="text-zinc-500">Latest 50 events; reductions are not complete trades. Reported costs exclude wallet gas and cannot establish complete net USD PnL. Use lifecycle check in AI Studio for receipt evidence.</p>
       </details>}
+      <AgentPerformancePanel key={"ledger-"+address} address={address}/>
       <PaperPortfolio key={address} address={address}/>
       {!me && <button onClick={login} className="w-full border border-zinc-700 py-2 font-bold text-zinc-200">LOG IN WITH WALLET</button>}
       {me && (

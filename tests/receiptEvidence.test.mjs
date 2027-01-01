@@ -55,3 +55,32 @@ test("observed transfer flows use only exact token and wallet",()=>{
  const r=receipt(hash("1"),[transfer(wallet,keeper,10n),transfer(keeper,wallet,4n),transfer(keeper,wallet,100n,market)]);
  assert.deepEqual(tokenFlow(r,collateral,wallet),{incoming:4n,outgoing:10n,net:-6n});
 });
+
+test("agent performance requires exact reserved entry, complete position history and unambiguous transfers",async()=>{
+ const {verifyAgentPerformance,proveUninterrupted,settledCollateral}=await import("../src/app/agentPerformance.ts");
+ const {matchesReservedEntry,verifySavedAttribution}=await import("../src/app/agentLedger.ts");
+ const va="0x1b8ac606de71686fd2a1aedecb6e0efba28909a2",at=Date.UTC(2027,0,1);
+ const intent={action:"OPEN_PERP",pair:"BTC-USD",side:"LONG",collateral_usdc:5,leverage:2,stop_loss:1400,margin_mode:"ISOLATED",route:"GMX_V2"};
+ const row={intent,market,collateral,collateral_decimals:6,index_decimals:30,reported_hashes:[a.transactionHash],reserved_at:at};
+ const abi=new Interface(["event Transfer(address indexed from,address indexed to,uint256 value)"]);
+ const tr=(from,to,n)=>({address:collateral,...abi.encodeEventLog("Transfer",[from,to,n])});
+ const stop=event("OrderCreated",{account:wallet,receiver:wallet,market,initialCollateralToken:collateral},{orderType:6n,sizeDeltaUsd:size,initialCollateralDeltaAmount:0n,triggerPrice:1400n,acceptablePrice:1390n},{isLong:true},{key:stopKey});
+ const aa={...a,logs:[created(),stop,tr(wallet,va,5000000n)]};
+ const dd={...d,logs:[...d.logs,tr(market,wallet,6000000n)]};
+ const history=[b,dd].map((r,index)=>({...r.logs[1],blockNumber:r.blockNumber,blockHash:r.blockHash,transactionHash:r.transactionHash,logIndex:"0x"+index}));
+ const trade=(r,orderKey,type)=>({id:orderKey,account:wallet,marketAddress:market,initialCollateralTokenAddress:collateral,isLong:true,orderType:type,eventName:"OrderExecuted",sizeDeltaUsd:size,timestamp:1000,transactionHash:r.transactionHash,orderKey});
+ const chain={receipt:async h=>[aa,b,c,dd].find(r=>r.transactionHash===h)??null,finalized:async()=>4n,block:async()=>({hash:hash("a"),timestamp:"0x"+(at/1000).toString(16)}),logs:async()=>history};
+ const trades=[trade(b,key,2),trade(dd,exitKey,4)];
+ const result=await verifyAgentPerformance(wallet,row,aa.transactionHash,c.transactionHash,trades,chain);
+ assert.equal(result.netUnits,"1000000");assert.equal(result.depositUnits,"5000000");assert.equal(result.payoutUnits,"6000000");
+ assert.throws(()=>matchesReservedEntry({...row,intent:{...intent,collateral_usdc:6}},ownCreatedOrders(aa,wallet)),/match/);
+ assert.throws(()=>proveUninterrupted([...history,{...history[0],logIndex:"0x9"}],wallet,row,b,dd,posKey),/Intervening/);
+ assert.throws(()=>settledCollateral(wallet,row,aa,b,c,{...dd,logs:[...dd.logs,tr(keeper,wallet,1n)]},5000000n),/Ambiguous/);
+ await assert.rejects(verifyAgentPerformance(wallet,row,aa.transactionHash,c.transactionHash,trades,{...chain,finalized:async()=>3n}),/finalized/);
+ await assert.rejects(verifyAgentPerformance(wallet,row,aa.transactionHash,c.transactionHash,trades,{...chain,logs:async()=>history.slice(0,1)}),/history/);
+ const strategy={market:"BTC",timeframe:"1h",direction:"LONG",conditions:[{indicator:"RSI",period:14,operator:"ABOVE",threshold:30}]};
+ const saved={id:"test",name:"Agent",prompt:"BTC RSI",proposal:{strategy,reason:"test"},settings:{amount:"5",leverage:"2",stopLoss:"1400",slippage:"1",noStop:false},history_limit:250};
+ assert.equal(verifySavedAttribution(saved,{strategy,historyLimit:250},intent,1,1).name,"Agent");
+ assert.throws(()=>verifySavedAttribution(saved,{strategy,historyLimit:500},intent,1,1),/changed/);
+ assert.throws(()=>verifySavedAttribution(saved,{strategy,historyLimit:250},{...intent,stop_loss:1300},1,1),/differs/);
+});

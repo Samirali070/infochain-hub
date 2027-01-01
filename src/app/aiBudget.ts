@@ -66,9 +66,9 @@ export function parseBudgetAction(raw:unknown) {
   if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid reservation.");
   const r=raw as Record<string,unknown>,keys=["intent","slippage","signalKey","signal"];
   if(!keys.every(k=>Object.hasOwn(r,k)))throw Error("Invalid reservation.");
-  if(Object.keys(r).length===4)return {mode:"reserve" as const,...{intent:r.intent,slippage:r.slippage,signalKey:r.signalKey,signal:r.signal}};
-  if(Object.keys(r).length===5&&r.mode==="check")return {mode:"check" as const,...{intent:r.intent,slippage:r.slippage,signalKey:r.signalKey,signal:r.signal}};
-  throw Error("Invalid reservation.");
+  const allowed=[...keys,"mode","strategyId"];
+  if(Object.keys(r).some(k=>!allowed.includes(k))||Object.hasOwn(r,"mode")&&r.mode!=="check"||Object.hasOwn(r,"strategyId")&&(typeof r.strategyId!=="string"||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.strategyId)))throw Error("Invalid reservation.");
+  return {mode:r.mode==="check"?"check" as const:"reserve" as const,intent:r.intent,slippage:r.slippage,signalKey:r.signalKey,signal:r.signal,strategyId:r.strategyId as string|undefined};
 }
 
 export async function checkBudgetAction(
