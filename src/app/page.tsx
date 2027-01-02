@@ -1,5 +1,7 @@
 import Link from "next/link";
-import AgentNetwork from "./AgentNetwork";
+import CityScene from "./CityScene";
+import PlatformMenu from "./PlatformMenu";
+import "./bank-landing.css";
 
 const steps = [
   { title: "Trade manually", description: "Select a market, set your size and review the order in your wallet.", href: "/app", link: "Open terminal" },
@@ -9,67 +11,66 @@ const steps = [
 
 export default function Home() {
   return (
-    <div className="ic-landing">
+    <div className="bank-landing">
       <a className="ic-skip" href="#main">Skip to content</a>
-      <header className="ic-landing-header">
-        <nav className="ic-landing-nav" aria-label="Main navigation">
-          <Link href="/" className="ic-wordmark" aria-label="InfoChain home">INFOCHAIN<span aria-hidden="true">.</span></Link>
-          <div className="ic-landing-links">
-            <Link href="/app" prefetch={false}>Trade</Link>
-            <Link href="/app?tab=ai" prefetch={false}>AI Studio</Link>
-            <a href="#infrastructure">Infrastructure</a>
-            <a href="#guide">Guide</a>
-          </div>
-          <Link prefetch={false} href="/app" className="ic-action ic-action-small">Launch app <span aria-hidden="true" className="ic-arrow"/></Link>
-        </nav>
-      </header>
-
       <main id="main">
-        <section className="ic-hero">
-          <div className="ic-hero-inner">
-            <div className="ic-network"><span aria-hidden="true"/> Arbitrum Sepolia · Testnet beta</div>
-            <h1>Your strategy.<br/><span>In motion.</span></h1>
-            <p>Build, test and trade your own strategies. AI research and onchain markets, in one terminal.</p>
-            <div className="ic-hero-actions">
-              <Link prefetch={false} href="/app" className="ic-action">Launch app <span aria-hidden="true" className="ic-arrow"/></Link>
-              <a href="#guide" className="ic-action ic-action-secondary"><span aria-hidden="true" className="ic-play"/> Watch walkthrough</a>
+        <section className="bank-hero" aria-labelledby="bank-hero-title">
+          <CityScene />
+          <header className="bank-header">
+            <nav className="bank-nav" aria-label="Main navigation">
+              <Link href="/" className="ic-wordmark" aria-label="InfoChain home">INFOCHAIN<span aria-hidden="true">.</span></Link>
+              <div className="bank-nav-links">
+                <PlatformMenu />
+                <a href="#infrastructure">Infrastructure</a>
+                <a href="#guide">Walkthrough</a>
+              </div>
+              <Link href="/app" prefetch={false} className="bank-button bank-header-cta">
+                Launch terminal <span aria-hidden="true" className="ic-arrow" />
+              </Link>
+            </nav>
+          </header>
+          <div className="bank-hero-content">
+            <div className="bank-network"><span aria-hidden="true"/> Arbitrum Sepolia · Testnet beta</div>
+            <h1 id="bank-hero-title">A clearer view<br/><em>of markets.</em></h1>
+            <p>Onchain trading, AI strategy research and paper trading. A single terminal, built around your decisions.</p>
+            <div className="bank-actions">
+              <Link href="/app" prefetch={false} className="bank-button">
+                Launch terminal <span aria-hidden="true" className="ic-arrow" />
+              </Link>
+              <a href="#guide" className="bank-button bank-button-secondary"><span aria-hidden="true" className="bank-play"/> Watch walkthrough</a>
             </div>
-          </div>
-          <div className="ic-agent-field">
-            <AgentNetwork />
-            <p className="sr-only">Conceptual illustration of the research, monitor and paper trading agents connected to InfoChain.</p>
           </div>
         </section>
 
-        <section className="ic-infrastructure" id="infrastructure" aria-labelledby="infrastructure-title">
-          <h2 id="infrastructure-title">Built with</h2>
-          <div className="ic-stack">
-            <div className="ic-stack-provider">
-              <div className="ic-provider-name"><i className="ic-vercel-mark" aria-hidden="true"/>Vercel</div>
+        <section className="bank-infrastructure" id="infrastructure" aria-labelledby="infrastructure-title">
+          <h2 id="infrastructure-title">Infrastructure behind InfoChain</h2>
+          <div className="bank-stack">
+            <div className="bank-stack-provider">
+              <div className="bank-provider-name"><i className="ic-vercel-mark" aria-hidden="true"/>Vercel</div>
               <span>App hosting</span>
             </div>
-            <div className="ic-stack-provider">
-              <div className="ic-provider-name ic-gemini"><i className="ic-gemini-mark" aria-hidden="true"/>Gemini</div>
+            <div className="bank-stack-provider">
+              <div className="bank-provider-name ic-gemini"><i className="ic-gemini-mark" aria-hidden="true"/>Gemini</div>
               <span>AI strategy research</span>
             </div>
-            <div className="ic-stack-provider">
-              <div className="ic-provider-name ic-gmx">GMX</div>
+            <div className="bank-stack-provider">
+              <div className="bank-provider-name ic-gmx">GMX</div>
               <span>Market data &amp; testnet orders</span>
             </div>
           </div>
         </section>
 
-        <section className="ic-guide" id="guide" aria-labelledby="guide-title">
-          <div className="ic-section-heading">
+        <section className="bank-guide" id="guide" aria-labelledby="guide-title">
+          <div className="bank-section-heading">
             <div>
-              <h2 id="guide-title">From first click to trade.</h2>
+              <h2 id="guide-title">Meet your terminal.</h2>
               <p>A quick walkthrough of the InfoChain terminal.</p>
             </div>
-            <span className="ic-guide-meta">PRODUCT GUIDE / 1 MIN</span>
+            <span className="bank-guide-meta">PRODUCT GUIDE / 1 MIN</span>
           </div>
-          <div className="ic-video-shell">
+          <div className="bank-video-shell">
             <video
-              className="ic-guide-video"
+              className="bank-guide-video"
               controls
               playsInline
               preload="metadata"
@@ -81,7 +82,7 @@ export default function Home() {
               Your browser does not support video. <a href="/guide/trading-walkthrough.mp4">Download the walkthrough.</a>
             </video>
           </div>
-          <div className="ic-guide-note">
+          <div className="bank-guide-note">
             <span>Illustrative testnet walkthrough · no orders submitted</span>
             <details>
               <summary>Read steps</summary>
@@ -95,20 +96,20 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="ic-platform" aria-labelledby="platform-title">
-          <h2 id="platform-title">One workspace.<br/>Three ways to explore.</h2>
-          <div className="ic-platform-list">
+        <section className="bank-platform" aria-labelledby="platform-title">
+          <h2 id="platform-title">One terminal.<br/><em>Three perspectives.</em></h2>
+          <div className="bank-platform-list">
             {steps.map(step => (
-              <div className="ic-platform-row" key={step.href}>
+              <div className="bank-platform-row" key={step.href}>
                 <div><h3>{step.title}</h3><p>{step.description}</p></div>
                 <Link prefetch={false} href={step.href}>{step.link} <span aria-hidden="true" className="ic-arrow"/></Link>
               </div>
             ))}
           </div>
-          <p className="ic-pilot-note">AI Studio and persistent paper trading are restricted to the preview owner pilot. No mainnet execution. Virtual results are not actual returns.</p>
+          <p className="bank-pilot-note">AI Studio and persistent paper trading are restricted to the preview owner pilot. No mainnet execution. Virtual results are not actual returns.</p>
         </section>
       </main>
-      <footer className="ic-footer">
+      <footer className="bank-footer">
         <Link href="/" className="ic-wordmark">INFOCHAIN<span aria-hidden="true">.</span></Link>
         <span>Arbitrum Sepolia · Testnet only</span>
         <a href="#guide">Guide</a>
